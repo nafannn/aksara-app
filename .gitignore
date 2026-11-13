@@ -24,3 +24,6 @@ vision/data_mf*/
 # Dokumen laporan tidak disimpan di repo (draft terpisah di luar repo)
 docs/laporan/
 *.docx
+
+# Log demo lokal
+.tmp/
