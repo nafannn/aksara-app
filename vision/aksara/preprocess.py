@@ -5,9 +5,14 @@ Urutan: grayscale -> normalisasi polaritas (teks gelap di latar terang) -> CLAHE
 Binarisasi sengaja TIDAK dipakai sebagai keluaran: binarisasi agresif bisa membuang
 rarangkén yang tipis. Biner hanya dipakai internal untuk mencari posisi teks.
 """
+import os
+
 import cv2
 import numpy as np
 from .config import IMG_H, IMG_W
+
+# Pemilihan satu baris teks otomatis; bisa dimatikan untuk membandingkan hasil.
+LINE_AUTOCROP = os.environ.get("AKSARA_LINE_AUTOCROP", "1") == "1"
 
 
 def to_gray(img: np.ndarray) -> np.ndarray:
@@ -97,12 +102,64 @@ def limit_size(gray: np.ndarray, max_h: int = 96) -> np.ndarray:
     return cv2.resize(gray, (max(1, int(w * s)), max_h), interpolation=cv2.INTER_AREA)
 
 
+def select_text_line(gray: np.ndarray, min_density: float = 0.02,
+                     merge_ratio: float = 0.45) -> np.ndarray:
+    """Pilih satu baris teks bila foto memuat lebih dari satu pita tulisan.
+
+    Plang nama jalan sering memuat baris Latin di atas baris aksara. Model hanya
+    mengenal satu baris per gambar, sehingga mencampur keduanya merusak bacaan.
+    Pita dideteksi dari profil proyeksi horizontal: baris yang punya tinta lalu
+    digabung bila jaraknya kecil (rarangkén bisa terpisah dari aksara induk).
+    Pita dengan luas tinta terbesar dipertahankan; tinggi dipakai sebagai pemecah
+    seri. Bila hanya ada satu pita, gambar dikembalikan apa adanya.
+    """
+    mask = _otsu_text_mask(gray)
+    density = (mask > 0).mean(axis=1)
+    rows = density > min_density
+    if not rows.any():
+        return gray
+
+    bands, start = [], None
+    for y, active in enumerate(rows):
+        if active and start is None:
+            start = y
+        elif not active and start is not None:
+            bands.append((start, y))
+            start = None
+    if start is not None:
+        bands.append((start, len(rows)))
+
+    heights = [b - a for a, b in bands]
+    gap_limit = max(2, int(np.median(heights) * merge_ratio))
+    merged = [list(bands[0])]
+    for a, b in bands[1:]:
+        if a - merged[-1][1] <= gap_limit:
+            merged[-1][1] = b
+        else:
+            merged.append([a, b])
+    if len(merged) < 2:
+        return gray
+
+    def ink_area(band):
+        a, b = band
+        return int((mask[a:b] > 0).sum())
+
+    best = max(merged, key=lambda band: (ink_area(band), band[1] - band[0]))
+    a, b = best
+    pad = max(2, int((b - a) * 0.12))
+    return gray[max(a - pad, 0):min(b + pad, gray.shape[0])]
+
+
 def preprocess(img: np.ndarray) -> np.ndarray:
     """Foto crop (BGR/gray, uint8) -> (IMG_H, IMG_W) uint8, teks gelap di latar terang."""
     g = to_gray(img)
     g = normalize_polarity(g)
-    g = limit_size(g)
     g = crop_to_text(g)
+    if LINE_AUTOCROP:
+        # Deteksi pita HARUS pada resolusi penuh: setelah diperkecil ke 96 px,
+        # baris Latin dan baris aksara menyatu menjadi satu blok.
+        g = select_text_line(g)
+    g = limit_size(g)
     g = deskew(g)
     g = crop_to_text(g)
     g = enhance(g)

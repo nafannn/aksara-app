@@ -202,6 +202,29 @@ Yang boleh disimpulkan:
    kekurangan resep. Variasi sintetis hanya berguna bila volumenya ikut naik, dan
    tetap tidak menggantikan contoh plang asli.
 
+## Pemilihan baris otomatis (autocrop)
+
+`preprocess.select_text_line()` memilih satu pita teks bila foto memuat lebih dari satu baris
+(mis. baris Latin di atas baris aksara). Pita dideteksi dari profil proyeksi horizontal pada
+**resolusi penuh** — bila diturunkan ke 96 px dulu, baris Latin dan aksara menyatu jadi satu blok —
+lalu pita dengan luas tinta terbesar dipertahankan. Bisa dimatikan dengan
+`AKSARA_LINE_AUTOCROP=0` untuk membandingkan.
+
+Hasil pada 31 foto asli:
+
+| Versi | CER | F1 karakter |
+|---|---|---|
+| tanpa autocrop | 0,8294 | 0,3808 |
+| dengan autocrop | **0,7918** | **0,3972** |
+
+Perbaikan kecil tetapi nyata dan tanpa regresi; `exact match` tetap 2/31.
+
+Catatan kejujuran: percobaan pada *screenshot* aplikasi pernah memberi CER 0,07 untuk plang
+Dipatiukur setelah dipotong manual ke baris aksaranya. Angka itu **tidak boleh dilaporkan sebagai
+akurasi sistem**, karena (a) crop dipilih dengan mencari 28 variasi dan mengambil yang terbaik —
+bias pencarian, dan (b) masukannya screenshot yang memuat UI aplikasi, bukan foto yang dikirim
+aplikasi.
+
 ## Status
 
 Per November 2026: 5 sumber berbeda (Cimanuk, Bahureksa, Braga, Banda, frasa Cilaki) dan 6
