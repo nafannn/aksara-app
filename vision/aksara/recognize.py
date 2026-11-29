@@ -10,7 +10,10 @@ import os
 import numpy as np
 
 _MODEL = None
-MODEL_PATH = os.environ.get("AKSARA_MODEL", os.path.join(os.path.dirname(__file__), "..", "models", "aksara_crnn.keras"))
+MODEL_PATH = os.environ.get(
+    "AKSARA_MODEL",
+    os.path.join(os.path.dirname(__file__), "..", "models", "aksara_crnn.keras"),
+)
 
 
 def _load():
@@ -26,6 +29,9 @@ def recognize(image: np.ndarray) -> dict:
         return {"aksara": "ᮘᮢᮌ", "confidence": 0.99}      # "braga"
     from .preprocess import preprocess
     from .model import greedy_decode
-    x = preprocess(image).astype(np.float32)[None, ..., None] / 255.0
-    text, conf = greedy_decode(_load()(x, training=False).numpy())[0]
+
+    model = _load()
+    _, mh, mw, _ = model.input_shape
+    x = preprocess(image, h=int(mh), w=int(mw)).astype(np.float32)[None, ..., None] / 255.0
+    text, conf = greedy_decode(model(x, training=False).numpy())[0]
     return {"aksara": text, "confidence": round(conf, 4)}

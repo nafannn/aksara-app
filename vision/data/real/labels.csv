@@ -11,7 +11,7 @@ web/zip1/bandung.jpg,ᮘᮔ᮪ᮓᮥᮀ,,zip1-02,tangan,tidak diketahui,,arsip p
 web/zip1/guruna.png,ᮌᮥᮛᮥᮔ,,zip1-03,tangan,tidak diketahui,,arsip pengguna (ZIP),milik sendiri
 web/zip1/harta.png,ᮠᮁᮒ,,zip1-04,cetak,tidak diketahui,,arsip pengguna (ZIP),milik sendiri
 web/zip1/idungna.png,ᮄᮔ᮪ᮓᮥᮀᮔ,,zip1-05,tangan,tidak diketahui,,arsip pengguna (ZIP),milik sendiri
-web/zip1/jalan banda.jpg,ᮏᮜᮔ᮪ ᮘᮔ᮪ᮓ,,zip1-06,plang,tidak diketahui,,arsip pengguna (ZIP),milik sendiri
+web/zip1/jalan banda.jpg,ᮏᮜᮔ᮪ ᮘᮔ᮪ᮓ,,banda-1,plang,tidak diketahui,,arsip pengguna (ZIP),milik sendiri
 web/zip1/jalan pajajaran.png,ᮏᮜᮔ᮪ ᮕᮏᮏᮛᮔ᮪,,zip1-07,plang,tidak diketahui,,arsip pengguna (ZIP),milik sendiri
 web/zip1/jl. achmad sobana.jpg,ᮏ.ᮜ. ᮃᮎ᮪ᮂᮙᮓ᮪ ᮞᮧᮘᮔ,ᮏ.ᮜ. ᮃᮎ᮪ᮂᮙᮓ᮪ ᮞᮧᮘᮔ,zip1-08,plang,tidak diketahui,,arsip pengguna (ZIP),milik sendiri
 web/zip1/jl. merdeka.jpg,ᮏ᮪.ᮜ᮪. ᮙᮓᮊ,,zip1-09,plang,tidak diketahui,,arsip pengguna (ZIP),milik sendiri
@@ -30,3 +30,17 @@ web/zip1/tungkul.png,ᮒᮥᮀᮊᮥᮜ᮪,,zip1-22,ukir,tidak diketahui,,arsip 
 web/zip1/waktu.png,ᮝᮊ᮪ᮒᮥ,,zip1-23,cetak,tidak diketahui,,arsip pengguna (ZIP),milik sendiri
 web/zip1/wilujeng sumping.png,ᮝᮤᮜᮥᮏᮨᮀ ᮞᮥᮙ᮪ᮕᮤᮀ,,zip1-24,cetak,tidak diketahui,,arsip pengguna (ZIP),milik sendiri
 web/zip1/paréntah.png,ᮕᮛᮦᮔ᮪ᮒᮂ,,zip1-14,tangan,tidak diketahui,,arsip pengguna (ZIP),milik sendiri
+capture/cap00-museum-bandung.png,ᮘᮔ᮪ᮓᮥᮀ,,museum-bandung-1,cetak,siang,tanpa-awalan,tangkapan lapangan pengguna,milik sendiri
+capture/cap01-aceh.png,ᮏᮜᮔ᮪ ᮃᮎᮦᮂ,,aceh-1,plang,siang,jalan,tangkapan lapangan pengguna,milik sendiri
+capture/cap02-pasir-koja.png,ᮏ᮪.ᮜ᮪. ᮕᮞᮤᮊᮧᮏ,ᮏ᮪.ᮜ᮪. ᮕᮞᮤᮁ ᮊᮧᮏ,pasir-koja-1,plang,"siang, miring",jl-singkat,tangkapan lapangan pengguna,milik sendiri
+capture/cap03-wangsareja.png,ᮏᮜᮔ᮪ ᮝᮀᮞ ᮛᮨᮏ,ᮏᮜᮔ᮪ ᮝᮀᮞᮛᮨᮏ,wangsareja-1,plang,siang,jalan,tangkapan lapangan pengguna,milik sendiri
+capture/cap04-nursijan.png,ᮏᮜᮔ᮪ ᮔᮥᮁᮞᮤᮏᮔ᮪,,nursijan-1,plang,"siang, miring",jalan,tangkapan lapangan pengguna,milik sendiri
+capture/cap05-dalem-kaum.png,ᮏ᮪.ᮜ᮪. ᮓᮜᮨᮙ᮪ ᮊᮅᮙ᮪,,dalem-kaum-1,plang,siang,jl-singkat,tangkapan lapangan pengguna,milik sendiri
+capture/cap06-moch-toha.png,ᮏ᮪.ᮜ᮪. ᮙᮧᮎ᮪ᮂ. ᮒᮧᮠ,ᮏ᮪.ᮜ᮪. ᮙᮧᮂ. ᮒᮧᮠ,moch-toha-1,plang,"siang, miring",jl-singkat,tangkapan lapangan pengguna,milik sendiri
+capture/cap07-sukarno.png,ᮏ᮪ᮜ᮪. ᮛᮤ. ᮞᮨᮧᮊᮃᮛᮔᮧ,ᮏ᮪.ᮜ᮪. ᮓ᮪.ᮛ᮪. ᮄᮁ. ᮞᮥᮊᮁᮔᮧ,sukarno-1,plang,siang,jl-singkat,tangkapan lapangan pengguna,milik sendiri
+capture/cap09-naripan.png,ᮏ᮪.ᮜ᮪. ᮔᮛᮤᮕᮔ᮪,,naripan-1,plang,"siang, miring",jl-singkat,tangkapan lapangan pengguna,milik sendiri
+capture/cap10-sunda.png,ᮏ᮪.ᮜ᮪. ᮞᮥᮔ᮪ᮓ,,sunda-1,plang,siang,jl-singkat,tangkapan lapangan pengguna,milik sendiri
+capture/cap11-lengkong-kecil.png,ᮏ᮪.ᮜ᮪. ᮜᮦᮀᮊᮧᮀ ᮊᮨᮎᮤᮜ᮪,,lengkong-kecil-1,plang,siang,jl-singkat,tangkapan lapangan pengguna,milik sendiri
+capture/cap12-dewi-sartika-besi.png,ᮏᮜ. ᮓᮝᮤ ᮞᮃᮛᮒᮤᮊᮃ,ᮏ᮪.ᮜ᮪. ᮓᮦᮝᮤ ᮞᮁᮒᮤᮊ,dewi-sartika-1,plang,siang,jalan,tangkapan lapangan pengguna,milik sendiri
+capture/cap13-dewi-sartika-plat.png,ᮏ᮪.ᮜ᮪. ᮓᮦᮝᮤ ᮞᮁᮒᮤᮊ,,dewi-sartika-2,plang,"siang, miring",jl-singkat,tangkapan lapangan pengguna,milik sendiri
+capture/cap14-pajagalan.png,ᮏᮜ. ᮕᮃᮏᮃᮌᮃᮜᮃᮔ,ᮏ᮪.ᮜ᮪. ᮕᮏᮌᮜᮔ᮪,pajagalan-1,plang,siang,jalan,tangkapan lapangan pengguna,milik sendiri

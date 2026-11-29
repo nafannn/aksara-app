@@ -1,5 +1,9 @@
 bandung
 braga
+banda
+bahureksa
+cimanuk
+cilaki
 dipatiukur
 asia afrika
 cihampelas
@@ -26,6 +30,7 @@ cirebon
 karawang
 sunda
 aksara
+aksara sunda
 jawa barat
 imah
 jalan
@@ -42,7 +47,9 @@ sawah
 gunung
 tangkuban parahu
 sampurasun
+wilujeng
 wilujeng sumping
+wilujeng énjing
 hatur nuhun
 mangga
 punten
@@ -50,6 +57,7 @@ cageur
 bageur
 bener
 pinter
+singer
 seueur
 sakedik
 kuring
@@ -98,3 +106,54 @@ dinas
 pemerintah
 kota
 kabupaten
+merdeka
+pajajaran
+surapati
+pasteur
+naripan
+pasirkaliki
+wastu kencana
+soekarno hatta
+ahmad yani
+otto iskandardinata
+djundjunan
+gatot subroto
+buahbatu
+antapani
+arcamanik
+ujungberung
+gedebage
+bojongloa
+astanaanyar
+cicendo
+coblong
+andalas
+siliwangi
+kujang
+pusaka
+harta
+waktu
+tugu
+sabobot
+sapihanean
+sareundeuk
+saigel
+katresna
+mideudeuh
+kacida
+kukumbah
+peuyeum
+paréntah
+guruna
+indungna
+tungkul
+hadé
+geulis
+kasep
+barudak
+tatangga
+balaréa
+pamaréntah
+propinsi
+kelurahan
+kecamatan

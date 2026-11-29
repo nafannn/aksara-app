@@ -2,10 +2,11 @@
 
 Token model = codepoint Unicode. Indeks 0 dicadangkan untuk blank CTC.
 """
+import re
 import unicodedata
 
 # Aksara Sunda Baku
-SWARA = "ᮃᮄᮅᮆᮇᮈᮉ"                       # a i u é o e eu
+SWARA = "ᮃᮄᮅᮆᮈᮉᮇ"                       # a i u é e eu o
 NGALAGENA = "ᮊᮌᮍᮎᮏᮑᮒᮓᮔᮕᮘᮙᮚᮛᮜᮝᮞᮠ"      # ka ga nga ca ja nya ta da na pa ba ma ya ra la wa sa ha
 NGALAGENA_TAMBAHAN = "ᮋᮐᮖᮗᮟᮮᮯ"            # qa za fa va xa kha sya (serapan)
 # Rarangkén
@@ -27,8 +28,16 @@ ID2CHAR = {i: c for c, i in CHAR2ID.items()}
 NUM_CLASSES = len(VOCAB)
 
 
+def normalize_aksara(text: str) -> str:
+    """Bersihkan karakter non-Aksara Sunda (mis. titik ASCII '.' pada label literal plang)
+    dan rapikan spasi ganda agar target pelatihan & evaluasi konsisten dengan ruang kelas model.
+    """
+    cleaned = "".join(c if (0x1B80 <= ord(c) <= 0x1BBF or c.isspace()) else "" for c in text)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
 def encode(text: str):
-    return [CHAR2ID[c] for c in text if c in CHAR2ID]
+    return [CHAR2ID[c] for c in normalize_aksara(text) if c in CHAR2ID]
 
 
 def decode_ids(ids):

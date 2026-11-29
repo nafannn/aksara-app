@@ -3,15 +3,8 @@ serta precision/recall/F1 tingkat karakter dari alignment edit-distance.
 
     python scripts/metrics_report.py --model models/aksara_crnn.keras \
         --real_csv data/real/labels.csv --per-gaya
-
-Kenapa P/R/F1 dihitung dari alignment: pengenalan baris teks bukan klasifikasi satu
-label, jadi tidak ada "true positive" yang alami. Dengan menyelaraskan (alignment)
-prediksi dan label, kecocokan karakter berperan sebagai TP, karakter berlebih
-sebagai FP (insersi), dan karakter hilang sebagai FN (delisi). Hasilnya F1 yang
-bermakna dan bisa dibandingkan dengan metrik klasifikasi di literatur.
 """
 import argparse
-import collections
 import csv
 import os
 import sys
@@ -29,6 +22,8 @@ def read_image(path):
     """cv2.imread gagal pada nama berkas non-ASCII di Windows."""
     import cv2
 
+    if not os.path.exists(path):
+        return None
     data = np.fromfile(path, dtype=np.uint8)
     return cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
 
@@ -72,6 +67,10 @@ def main() -> int:
     ap.add_argument("--worst", type=int, default=5)
     a = ap.parse_args()
 
+    model = tf.keras.models.load_model(a.model, compile=False)
+    _, mh, mw, _ = model.input_shape
+    img_h, img_w = int(mh), int(mw)
+
     rows = list(csv.DictReader(open(a.real_csv, encoding="utf-8")))
     base = os.path.dirname(a.real_csv)
     imgs, refs, gayas = [], [], []
@@ -80,16 +79,17 @@ def main() -> int:
         if img is None:
             print("lewat (gambar tidak ada):", r["file"])
             continue
-        imgs.append(preprocess(img))
-        refs.append(r["label"])
+        imgs.append(preprocess(img, h=img_h, w=img_w))
+        refs.append(charset.normalize_aksara(r["label"]))
         gayas.append(r.get("gaya", "-"))
 
     X = np.stack(imgs).astype(np.float32) / 255.0
     if X.ndim == 3:
         X = X[..., None]
-    model = tf.keras.models.load_model(a.model, compile=False)
-    logits = model(X, training=False).numpy()
-    hyps = [t for t, _ in greedy_decode(logits)]
+    hyps = []
+    for i in range(0, len(X), 128):
+        logits = model(X[i:i + 128], training=False).numpy()
+        hyps.extend(t for t, _ in greedy_decode(logits))
 
     def summarise(refs, hyps, title):
         chars_ref = sum(len(r) for r in refs)

@@ -1,14 +1,15 @@
-"""Konfigurasi bersama. Ukuran kecil supaya bisa dilatih di CPU; naikkan lewat env
-untuk eksperimen resolusi tanpa mengubah default yang dipakai backend:
+"""Konfigurasi bersama modul vision.
 
+Resolusi default 48x256 dipilih agar tinggi aksara memiliki tiga zona vertikal yang
+jelas (rarangkén atas, badan aksara ngalagena/swara, dan rarangkén bawah/pamaéh) serta
+64 langkah waktu CTC (W/4) untuk plang jalan panjang, namun tetap ringan di CPU.
+
+Bisa ditimpa lewat variabel lingkungan untuk eksperimen:
     AKSARA_IMG_H=64 AKSARA_IMG_W=320 python scripts/train.py --out models/exp_64x320.keras
-
-Model hasil eksperimen harus dipakai bersama env yang sama, karena bentuk input
-tertanam di dalam model.
 """
 import os
 
-IMG_H = int(os.environ.get("AKSARA_IMG_H", "32"))
-IMG_W = int(os.environ.get("AKSARA_IMG_W", "192"))
+IMG_H = int(os.environ.get("AKSARA_IMG_H", "48"))
+IMG_W = int(os.environ.get("AKSARA_IMG_W", "256"))
 SEED = 42
 FONT_DIR = "fonts"

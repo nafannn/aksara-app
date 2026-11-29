@@ -61,6 +61,8 @@ def main() -> int:
     import tensorflow as tf
 
     model = tf.keras.models.load_model(args.model, compile=False)
+    _, mh, mw, _ = model.input_shape
+    img_h, img_w = int(mh), int(mw)
     rows = []
     for i, name in enumerate(files):
         path = os.path.join(args.out, name)
@@ -68,9 +70,9 @@ def main() -> int:
         if img is None:
             print("gagal baca:", name)
             continue
-        prep = preprocess(img)
+        prep = preprocess(img, h=img_h, w=img_w)
         cv2.imwrite(os.path.join(args.out, "masuk-model", f"{os.path.splitext(name)[0]}.png"),
-                    cv2.resize(prep, (768, 128), interpolation=cv2.INTER_NEAREST))
+                    cv2.resize(prep, (img_w * 3, img_h * 3), interpolation=cv2.INTER_NEAREST))
         x = prep.astype(np.float32)[None, ..., None] / 255.0
         text, conf = greedy_decode(model(x, training=False).numpy())[0]
         stem = os.path.splitext(name)[0]

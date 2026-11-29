@@ -17,13 +17,15 @@ vision/data/real/*
 vision/data/debug/
 # Model hasil eksperimen (bukan model yang dipakai backend)
 vision/models/exp_*.keras
-# Dataset sintetis hasil eksperimen resolusi / keragaman font
+# Dataset sintetis & gabungan tambahan (tidak di-commit ke git)
 vision/data64/
 vision/data_mf*/
+vision/data/dataset_gabung_fix/
 
 # Dokumen laporan tidak disimpan di repo (draft terpisah di luar repo)
 docs/laporan/
 *.docx
 
-# Log demo lokal
+# Log demo lokal & paket upload Google Colab
 .tmp/
+aksara_colab/

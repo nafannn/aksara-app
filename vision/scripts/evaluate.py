@@ -1,21 +1,31 @@
 """Evaluasi teknis (A5). Dua mode:
   python scripts/evaluate.py --synth test                       # test set sintetis
   python scripts/evaluate.py --real_csv data/real/test.csv      # foto asli (file,label,sign_id[,kondisi])
-Keluaran: CER, akurasi kata, rata-rata confidence benar vs salah, kesalahan karakter terbanyak,
-dan (jika ada kolom 'kondisi') CER per kondisi.
 """
-import argparse, csv, os, sys, collections, json
-import numpy as np, tensorflow as tf, cv2
+import argparse
+import collections
+import csv
+import json
+import os
+import sys
+
+import cv2
+import numpy as np
+import tensorflow as tf
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from aksara import charset
-from aksara.model import greedy_decode
-from aksara.preprocess import preprocess
+from aksara import charset  # noqa: E402
+from aksara.model import greedy_decode  # noqa: E402
+from aksara.preprocess import preprocess  # noqa: E402
 
 
 def read_image(path):
     """cv2.imread gagal pada nama berkas non-ASCII di Windows (mis. paréntah.png)."""
+    if not os.path.exists(path):
+        return None
     data = np.fromfile(path, dtype=np.uint8)
     return cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
+
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--model", default="models/aksara_crnn.keras")
@@ -26,28 +36,43 @@ ap.add_argument("--json_out", default=None)
 a = ap.parse_args()
 
 model = tf.keras.models.load_model(a.model, compile=False)
+_, mh, mw, _ = model.input_shape
+img_h, img_w = int(mh), int(mw)
+
 if a.synth:
-    d = np.load(os.path.join(a.data, f"synth_{a.synth}.npz")); X, Y = d["x"], [str(s) for s in d["y"]]; K = [""] * len(Y)
+    d = np.load(os.path.join(a.data, f"synth_{a.synth}.npz"))
+    X = d["x"]
+    if X.shape[1:3] != (img_h, img_w):
+        X = np.stack([cv2.resize(im, (img_w, img_h), interpolation=cv2.INTER_AREA) for im in X])
+    Y = [charset.normalize_aksara(str(s)) for s in d["y"]]
+    K = [""] * len(Y)
 else:
-    base = os.path.dirname(a.real_csv); X, Y, K = [], [], []
+    base = os.path.dirname(a.real_csv)
+    X, Y, K = [], [], []
     for r in csv.DictReader(open(a.real_csv, encoding="utf-8")):
         im = read_image(os.path.join(base, r["file"]))
         if im is not None:
-            X.append(preprocess(im)); Y.append(r["label"]); K.append(r.get("kondisi", ""))
+            X.append(preprocess(im, h=img_h, w=img_w))
+            Y.append(charset.normalize_aksara(r["label"]))
+            K.append(r.get("kondisi", ""))
     X = np.stack(X)
 
 hyp, conf = [], []
 for i in range(0, len(X), 128):
     out = greedy_decode(model((X[i:i + 128].astype(np.float32) / 255.0)[..., None], training=False).numpy())
-    hyp += [t for t, _ in out]; conf += [c for _, c in out]
+    hyp += [t for t, _ in out]
+    conf += [c for _, c in out]
 
 ok = [h == y for h, y in zip(hyp, Y)]
-res = {"n": len(Y), "CER": round(charset.cer(Y, hyp), 4), "word_acc": round(float(np.mean(ok)), 4),
-       "conf_benar": round(float(np.mean([c for c, o in zip(conf, ok) if o])) if any(ok) else 0, 4),
-       "conf_salah": round(float(np.mean([c for c, o in zip(conf, ok) if not o])) if not all(ok) else 0, 4)}
+res = {
+    "n": len(Y),
+    "CER": round(charset.cer(Y, hyp), 4),
+    "word_acc": round(float(np.mean(ok)), 4),
+    "conf_benar": round(float(np.mean([c for c, o in zip(conf, ok) if o])) if any(ok) else 0, 4),
+    "conf_salah": round(float(np.mean([c for c, o in zip(conf, ok) if not o])) if not all(ok) else 0, 4),
+}
 print(json.dumps(res, indent=2))
 
-# kesalahan karakter terbanyak (sederhana: pasangan ref/hyp pada posisi yang sama jika panjang sama)
 sub = collections.Counter()
 for y, h in zip(Y, hyp):
     if len(y) == len(h):

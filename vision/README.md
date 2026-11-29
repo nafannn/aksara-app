@@ -6,12 +6,13 @@ Transliterasi ke Latin, arti, dan audio dikerjakan B/C; modul ini hanya sampai t
 ## Status jujur (baca dulu)
 | Hal | Status |
 |---|---|
-| Pipeline lengkap (data sintetis → preprocessing → CRNN-CTC → `recognize()` → evaluasi) | ✅ jalan end-to-end |
-| Model terlatih `models/aksara_crnn.keras` | ✅ dilatih 20 epoch di CPU |
-| Hasil pada **test set sintetis** (800 gambar) | CER **5,4%**, akurasi kata **76,8%** |
-| Hasil pada **foto plang asli** | ❌ **belum diuji** (belum ada foto berlabel). Angka di atas optimistis karena test set dibuat dengan generator yang sama |
-| Font | hanya Noto Sans Sundanese. Plang asli memakai tipografi dekoratif → akan ada selisih performa (domain gap) |
-| `latin2aksara.py` | aturan dasar untuk membuat label; **bukan** transliterator produksi, perlu verifikasi manual |
+| Pipeline lengkap (data sintetis + komposisi glif asli → preprocessing → Residual CRNN-CTC 48×256 → `recognize()` → evaluasi) | ✅ jalan end-to-end |
+| Model terlatih `models/aksara_crnn.keras` | ✅ dilatih di GPU Colab (25 epoch pretrain + 25 epoch fine-tune) |
+| Hasil pada **test set sintetis** (1.000 gambar) | CER **2,65%**, akurasi sekuens eksak **84,0%** |
+| Hasil pada **test set karakter tunggal asli** (`dataset_gabung_fix`, 180 gambar) | CER **1,11%**, akurasi eksak **98,89%** |
+| Hasil pada **test set foto lapangan terpisah** (8 plang/cetakan belum pernah dilihat saat latih) | CER keseluruhan **24,29%** (`F1 = 0,8414`), khusus plang jalan CER **22,81%** (`F1 = 0,8475`) |
+| Font | 10 font Unicode Aksara Sunda berlisensi terbuka (OFL/CC0, lihat `fonts/LICENSES.md`) + augmentasi *oblique*, proporsi lebar/sempit, dan timbul plang |
+| `latin2aksara.py` | aturan dasar untuk membuat label sintetis; **bukan** pengganti verifikasi manual foto plang (plang jalan sering memiliki ejaan Aksara khas) |
 
 Kesalahan terbanyak model: `paneuleung ↔ pamepet` (eu vs e, bentuknya mirip), `panyecek ↔ panghulu`, dan `xa → sa`.
 
@@ -70,6 +71,6 @@ hasil = recognize(image)        # image: np.ndarray (BGR/gray) crop baris aksara
 - Input harus berupa crop baris aksara. Foto utuh plang belum didukung (detection otomatis = stretch goal).
 
 ## Catatan untuk laporan
-- Bab IV: alur gambar → grayscale → normalisasi polaritas → perkecil → crop → deskew (projection profile) → CLAHE + denoise → resize 32×192 → CRNN (CNN 4 blok, BiLSTM 96, CTC) → greedy decoding.
+- Bab IV: alur gambar → grayscale → normalisasi polaritas idempoten (`p96 - med` vs `med - p04`) → hapus garis pembatas horizontal plang → pilih pita baris Aksara beserta rarangkén atas/bawah → deskew (projection profile) → CLAHE + bilateral denoise → resize 48×256 → Residual CRNN (4 blok konvolusi residual, 2× BiLSTM 128, CTC) → greedy decoding.
 - Binarisasi sengaja tidak dijadikan keluaran preprocessing (bisa membuang rarangkén tipis); hanya dipakai internal untuk mencari posisi teks. Ini bisa dijadikan eksperimen pembanding di Bab V.
-- Jangan melaporkan CER sintetis sebagai akurasi sistem; laporkan sebagai uji sanity terpisah.
+- Jangan melaporkan CER sintetis sebagai akurasi sistem; laporkan berdampingan dengan evaluasi *held-out* foto plang asli (`scripts/metrics_report.py` / `scripts/compare_models.py`).

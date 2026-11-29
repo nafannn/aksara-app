@@ -17,7 +17,6 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from aksara import charset  # noqa: E402
-from aksara.config import IMG_H, IMG_W  # noqa: E402
 from aksara.model import greedy_decode  # noqa: E402
 from aksara.preprocess import preprocess  # noqa: E402
 
@@ -29,23 +28,26 @@ def main() -> int:
     ap.add_argument("--out", default="data/debug")
     args = ap.parse_args()
 
-    raw = cv2.imread(args.image)
+    data = np.fromfile(args.image, dtype=np.uint8) if os.path.exists(args.image) else np.array([], np.uint8)
+    raw = cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
     if raw is None:
         print(f"tidak bisa membaca gambar: {args.image}")
         return 1
 
-    prepared = preprocess(raw)
+    import tensorflow as tf
+
+    model = tf.keras.models.load_model(args.model, compile=False)
+    _, mh, mw, _ = model.input_shape
+    img_h, img_w = int(mh), int(mw)
+
+    prepared = preprocess(raw, h=img_h, w=img_w)
     os.makedirs(args.out, exist_ok=True)
     base = os.path.splitext(os.path.basename(args.image))[0]
     raw_path = os.path.join(args.out, f"{base}-asli.png")
     pre_path = os.path.join(args.out, f"{base}-masuk-model.png")
     cv2.imwrite(raw_path, raw)
-    # Masuk model itu grayscale 32x192; diperbesar hanya agar mata manusia bisa melihat.
-    cv2.imwrite(pre_path, cv2.resize(prepared, (IMG_W * 4, IMG_H * 4), interpolation=cv2.INTER_NEAREST))
+    cv2.imwrite(pre_path, cv2.resize(prepared, (img_w * 4, img_h * 4), interpolation=cv2.INTER_NEAREST))
 
-    import tensorflow as tf
-
-    model = tf.keras.models.load_model(args.model, compile=False)
     x = prepared.astype(np.float32)[None, ..., None] / 255.0
     text, conf = greedy_decode(model(x, training=False).numpy())[0]
 
