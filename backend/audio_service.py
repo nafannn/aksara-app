@@ -1,10 +1,12 @@
-"""APIPedia TTS integration with a local MP3 cache."""
+"""APIPedia TTS integration with a thread-safe local MP3 cache."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
+import threading
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -35,7 +37,11 @@ def synthesize_audio(
         return None
 
     destination_dir = Path(audio_dir)
-    destination_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        destination_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+
     filename = cache_filename(normalized, voice)
     destination = destination_dir / filename
     if destination.exists() and destination.stat().st_size > 0:
@@ -63,7 +69,13 @@ def synthesize_audio(
     if content_type == "application/json" or not audio:
         return None
 
-    temporary = destination.with_suffix(".part")
-    temporary.write_bytes(audio)
-    temporary.replace(destination)
+    # Gunakan berkas sementara unik per proses & thread supaya beberapa worker thread
+    # Gunicorn yang menyintesis kata yang sama secara bersamaan tidak saling menimpa.
+    temporary = destination.with_name(f"{filename}.{os.getpid()}.{threading.get_ident()}.part")
+    try:
+        temporary.write_bytes(audio)
+        temporary.replace(destination)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        return filename if (destination.exists() and destination.stat().st_size > 0) else None
     return filename

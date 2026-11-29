@@ -20,6 +20,8 @@ NGALAGENA = {
     "\u1b9f": "x", "\u1bae": "kh", "\u1baf": "sy",
 }
 
+DIGITS = {chr(0x1BB0 + d): str(d) for d in range(10)}
+
 VOWEL_MARKS = {
     "\u1ba4": "i", "\u1ba5": "u", "\u1ba6": "é", "\u1ba7": "o",
     "\u1ba8": "e", "\u1ba9": "eu",
@@ -37,7 +39,12 @@ class Transliteration:
 
 def _learning_detail(cluster: str, latin: str, note: str) -> dict[str, str]:
     """Build learner-facing metadata for one aksara cluster."""
-    if any(mark in cluster for mark in VOWEL_MARKS):
+    base = cluster[0] if cluster else ""
+    if base in DIGITS:
+        category = "Angka Sunda"
+    elif base in SWARA:
+        category = "Aksara swara dengan tanda akhir" if len(cluster) > 1 else "Aksara swara"
+    elif any(mark in cluster for mark in VOWEL_MARKS):
         category = "Aksara dengan rarangkén vokal"
     elif any(mark in cluster for mark in MEDIAL_MARKS):
         category = "Aksara dengan rarangkén medial"
@@ -45,8 +52,6 @@ def _learning_detail(cluster: str, latin: str, note: str) -> dict[str, str]:
         category = "Aksara dengan tanda akhir"
     elif PAMAEH in cluster:
         category = "Aksara dengan pamaéh"
-    elif cluster in SWARA:
-        category = "Aksara swara"
     else:
         category = "Aksara ngalagena"
     return {
@@ -66,12 +71,28 @@ def transliterate(text: str) -> Transliteration:
             output.append(" ")
             i += 1
             continue
-        if glyph in SWARA:
-            latin = SWARA[glyph]
-            detail = _learning_detail(glyph, latin, "swara")
-            chars.append({"glyph": glyph, "latin": latin, "note": "swara", **detail})
+        if glyph in DIGITS:
+            latin = DIGITS[glyph]
+            detail = _learning_detail(glyph, latin, "angka Sunda")
+            chars.append({"glyph": glyph, "latin": latin, "note": "angka Sunda", **detail})
             output.append(latin)
             i += 1
+            continue
+        if glyph in SWARA:
+            cluster = glyph
+            latin = SWARA[glyph]
+            note = "swara"
+            i += 1
+            # Aksara swara dapat diikuti tanda konsonan akhir (mis. ᮃᮀ 'ang', ᮃᮁ 'ar', ᮃᮂ 'ah').
+            while i < len(text) and text[i] in FINAL_SIGNS:
+                mark = text[i]
+                cluster += mark
+                latin += FINAL_SIGNS[mark]
+                note += " + tanda akhir " + FINAL_SIGNS[mark]
+                i += 1
+            detail = _learning_detail(cluster, latin, note)
+            chars.append({"glyph": cluster, "latin": latin, "note": note, **detail})
+            output.append(latin)
             continue
         if glyph not in NGALAGENA:
             # Preserve unknown characters instead of silently dropping OCR output.
@@ -113,4 +134,3 @@ def transliterate(text: str) -> Transliteration:
         output.append(result)
         chars.append({"glyph": cluster, "latin": result, "note": note, **_learning_detail(cluster, result, note)})
     return Transliteration("".join(output), chars)
-

@@ -48,7 +48,7 @@ Mengenali satu baris aksara dari gambar, lalu mengembalikan transliterasi, arti,
 | `matched_latin` | string atau null | B | Hanya terisi saat `meaning_source: "mirip"`: kata kamus yang dianggap terdekat |
 | `audio_url` | string atau null | B | Path relatif atau URL http(s) ke audio; `null` jika tidak ada |
 | `character_details` | array | B | Pemecahan per **gugus aksara** (aksara dasar + rarangkén yang menempel), urut kiri ke kanan |
-| `confidence` | number 0–1, *opsional* | **A** | Satu nilai per baris. **Tidak dibaca frontend saat ini**; boleh dikirim untuk dipakai nanti |
+| `confidence` | number 0–1, *opsional* | **A** | Satu nilai per baris. Dibaca oleh `normalizeResult()` untuk menandai peringatan bacaan kurang yakin bila `< 0,8` (`MIN_CONFIDENCE`) |
 
 Isi tiap elemen `character_details`: `aksara` (gugus, mis. `ᮓᮥ`), `reading` (cara baca, mis. `du`), `category` (jenis, mis. "Rarangkén panyecek"), `explanation` (penjelasan singkat untuk pembelajar).
 
@@ -82,7 +82,7 @@ Tidak ada field `status`: perbedaan kasus cukup dibaca dari `success` dan `meani
 | HTTP | Kondisi |
 |---|---|
 | 400 | Field `image` tidak ada atau berkas bukan gambar valid |
-| 413 | Berkas terlalu besar |
+| 413 | Berkas terlalu besar (> 8 MB atau > 25 megapiksel) |
 | 415 | Tipe berkas tidak didukung |
 | 500 | Kesalahan server |
 
@@ -112,11 +112,11 @@ hasil = recognize(img)          # {"aksara": str, "confidence": float}
 - **Riwayat di frontend** hanya menyimpan hasil jika `success === true`, `aksara` hanya berisi karakter U+1B80–U+1BBF dan spasi, dan `latin` tidak kosong. Hasil dengan `meaning: null` tetap tersimpan selama `latin` terisi.
 
 ## Catatan untuk C (frontend)
-- Tidak ada perubahan wajib. `normalizeResult()` sudah membaca semua field di atas dan mengabaikan field yang tidak dikenal (`confidence`). `meaning_source` hanya diterima untuk nilai yang dikenal (`kamus`, `mirip`, `terjemahan`, `bacaan`); nilai lain dijadikan `null` supaya tebakan tidak tampil sebagai fakta.
-- Halaman hasil sudah menangani `latin`, `meaning`, dan `audio_url` bernilai `null`.
+- `normalizeResult()` membaca semua field di atas termasuk `confidence` (menetapkan `uncertain: true` jika `confidence < 0.8` untuk menampilkan peringatan pada kartu hasil). `meaning_source` hanya diterima untuk nilai yang dikenal (`kamus`, `mirip`, `terjemahan`, `bacaan`); nilai lain dijadikan `null` supaya tebakan tidak tampil sebagai fakta.
+- Halaman hasil menangani `latin`, `meaning`, dan `audio_url` bernilai `null`, serta mendukung unggah foto dari galeri dan pembatalan request (`AbortController`).
 
 ## Catatan penting
-- **Confidence belum bisa dijadikan ambang tolak.** Pada tes sintetis, hasil benar ≈ 0,97 dan hasil salah ≈ 0,88. Pada satu foto asli, hasil dengan satu karakter salah tetap bernilai 0,95. Ambang ditentukan setelah ada data asli.
+- **`confidence` dipakai sebagai peringatan lunak, bukan penolakan keras.** Di bawah `0,8` (`MIN_CONFIDENCE`), hasil bacaan tetap ditampilkan tetapi diberi peringatan agar pengguna memeriksa ulang atau mengambil foto lebih dekat.
 - `confidence` saat ini satu nilai per baris, bukan per karakter.
 - Semua teks dikirim sebagai UTF-8.
 

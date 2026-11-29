@@ -193,3 +193,68 @@ def test_best_fuzzy_match_skips_short_and_distant_words(tmp_path):
         assert best_fuzzy_match(connection, "xyzzy") is None
     finally:
         connection.close()
+
+
+def test_transliterate_handles_swara_final_signs_and_digits():
+    from translator import transliterate
+
+    ahmad = transliterate("ᮃᮂᮙᮓ᮪ ᮚᮔᮤ")
+    assert ahmad.latin == "ahmad yani"
+    assert all(c["category"] != "Karakter belum dipetakan" for c in ahmad.chars)
+
+    angklung = transliterate("ᮃᮀᮊ᮪ᮜᮥᮀ ᮲᮰᮲᮶")
+    assert angklung.latin == "angklung 2026"
+
+
+def test_street_prefix_lookup_matches_kamus_and_fuzzy_typos(tmp_path):
+    from db import connect, find_word
+
+    connection = connect(tmp_path / "vocab.db")
+    try:
+        connection.executemany(
+            "INSERT INTO vocabulary (aksara, latin, meaning) VALUES (?, ?, ?)",
+            [
+                BRAGA[:3],
+                ("ᮓᮦᮝᮤ ᮞᮁᮒᮤᮊ", "dewi sartika", "Nama jalan di Kota Bandung"),
+            ],
+        )
+        connection.commit()
+
+        exact_prefixed = find_word(connection, "ᮏᮜᮔ᮪ ᮘᮢᮌ", "jalan braga")
+        assert exact_prefixed is not None
+        assert exact_prefixed["match"] == "exact"
+        assert exact_prefixed["latin"] == "braga"
+
+        fuzzy_typo = find_word(connection, "ᮏᮜ ᮓᮤᮝᮤ ᮞᮃᮛᮒᮤᮊᮃ", "jala diwi saaratikaa")
+        assert fuzzy_typo is not None
+        assert fuzzy_typo["match"] == "fuzzy"
+        assert fuzzy_typo["latin"] == "dewi sartika"
+    finally:
+        connection.close()
+
+
+def test_fuzzy_match_does_not_play_audio_of_different_dictionary_word(tmp_path, monkeypatch):
+    import aksara.recognize as recognizer
+
+    monkeypatch.setattr(recognizer, "recognize", lambda image: {"aksara": "ᮘᮢᮌ᮪", "confidence": 0.9})
+    braga_audio = "tts_braga_custom.mp3"
+    (tmp_path / braga_audio).write_bytes(b"ID3")
+    client = make_client(tmp_path, seed=[("ᮘᮢᮌ", "braga", "Nama kawasan di Bandung", braga_audio)])
+    body = post_image(client).json
+    assert body["meaning_source"] == "mirip"
+    assert body["audio_url"] is None
+
+
+def test_oversized_pixel_dimensions_return_413(tmp_path):
+    client = make_client(tmp_path, MAX_IMAGE_PIXELS=0)
+    response = post_image(client)
+    assert response.status_code == 413
+    assert response.json["success"] is False
+
+
+def test_unchanged_machine_translation_echo_is_ignored():
+    from google_translate import _clean_translation
+
+    assert _clean_translation("jidt", "jidt") is None
+    assert _clean_translation("  Jidt ", "jidt") is None
+    assert _clean_translation("cai", "air") == "air"

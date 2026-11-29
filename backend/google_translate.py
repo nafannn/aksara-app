@@ -12,10 +12,23 @@ from urllib.request import Request, urlopen
 TRANSLATE_URL = "https://translation.googleapis.com/language/translate/v2"
 
 
+def _clean_translation(source: str, candidate: str | None) -> str | None:
+    if not candidate:
+        return None
+    cleaned = html.unescape(str(candidate)).strip()
+    if not cleaned:
+        return None
+    # Jika mesin penerjemah hanya memantulkan teks asal tanpa menerjemahkan (mis. typo OCR),
+    # jangan tampilkan sebagai arti kata.
+    if " ".join(cleaned.split()).casefold() == " ".join(source.split()).casefold():
+        return None
+    return cleaned
+
+
 def translate_via_script(
     text: str,
     script_url: str | None,
-    timeout: float = 15.0,
+    timeout: float = 5.0,
 ) -> str | None:
     """Call the project's public Google Apps Script translation endpoint."""
     if not text.strip() or not script_url:
@@ -40,15 +53,14 @@ def translate_via_script(
 
     if not data.get("success"):
         return None
-    translation = data.get("translation")
-    return html.unescape(str(translation)).strip() if translation else None
+    return _clean_translation(text, data.get("translation"))
 
 
 def translate_sundanese_to_indonesian(
     text: str,
     api_key: str | None,
     script_url: str | None = None,
-    timeout: float = 15.0,
+    timeout: float = 5.0,
 ) -> str | None:
     """Translate one Sundanese phrase, returning None when Google is unavailable."""
     script_translation = translate_via_script(text, script_url, timeout)
@@ -85,5 +97,4 @@ def translate_sundanese_to_indonesian(
     translations = data.get("data", {}).get("translations", [])
     if not translations:
         return None
-    translated = translations[0].get("translatedText")
-    return html.unescape(translated).strip() if translated else None
+    return _clean_translation(text, translations[0].get("translatedText"))

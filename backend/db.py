@@ -1,4 +1,4 @@
-"""SQLite storage and fuzzy lookup for the AKSARA vocabulary.
+"""SQLite storage and prefix-aware fuzzy lookup for the AKSARA vocabulary.
 
 Lookup tidak pernah mengembalikan tebakan sebagai fakta: hasil cocok persis ditandai
 ``match="exact"``, hasil mirip ditandai ``match="fuzzy"`` beserta skornya, supaya
@@ -7,9 +7,10 @@ lapisan API bisa memberi tahu pengguna bahwa maknanya berasal dari kata terdekat
 
 from __future__ import annotations
 
-import sqlite3
 from difflib import SequenceMatcher
 from pathlib import Path
+import re
+import sqlite3
 
 
 SCHEMA = """
@@ -23,13 +24,23 @@ CREATE TABLE IF NOT EXISTS vocabulary (
 )
 """
 
-# Ambang kemiripan dan panjang minimum. Kata pendek ("bra", "cai") terlalu mudah
-# berdekatan dengan kata lain, dan makna nama jalan yang salah lebih menyesatkan
-# daripada tidak ada makna sama sekali.
 FUZZY_THRESHOLD = 0.75
 MIN_FUZZY_LENGTH = 4
 
 _COLUMNS = "aksara, latin, meaning, audio_file, source"
+
+# Plang jalan fisik memakai beragam awalan ("jalan", "jl", "jl.", "jala") sebelum nama jalan.
+_STREET_PREFIX_RE = re.compile(
+    r"^(?:jalan|jln\.?|jl\.?|j\.l\.?|jala\.?|ja\.la\.?)\s+(?:(?:dr\.?|dra\.?|ir\.?|rd\.?|ri\.?)\s+)*",
+    re.IGNORECASE,
+)
+
+
+def strip_street_prefix(latin: str) -> str:
+    """Kupas awalan jalan/gelar di depan teks Latin bila menyisakan nama inti yang bermakna."""
+    cleaned = re.sub(r"\s+", " ", latin.strip())
+    stripped = _STREET_PREFIX_RE.sub("", cleaned).strip()
+    return stripped if len(stripped) >= 3 else cleaned
 
 
 def connect(path: str | Path) -> sqlite3.Connection:
@@ -46,16 +57,20 @@ def connect(path: str | Path) -> sqlite3.Connection:
 
 
 def best_fuzzy_match(connection: sqlite3.Connection, latin: str) -> dict | None:
-    """Kata kamus paling mirip dengan ``latin``, atau None bila di bawah ambang."""
-    query = latin.strip().lower()
-    if len(query) < MIN_FUZZY_LENGTH:
+    """Kata kamus paling mirip dengan ``latin`` (atau nama inti tanpa awalan jalan)."""
+    raw_q = re.sub(r"\s+", " ", latin.strip().lower())
+    core_q = strip_street_prefix(raw_q).lower()
+    queries = [q for q in dict.fromkeys([raw_q, core_q]) if len(q) >= MIN_FUZZY_LENGTH]
+    if not queries:
         return None
+
     best = None
     best_score = 0.0
     for candidate in connection.execute(f"SELECT {_COLUMNS} FROM vocabulary").fetchall():
-        if len(candidate["latin"]) < MIN_FUZZY_LENGTH:
+        cand_latin = candidate["latin"].lower()
+        if len(cand_latin) < MIN_FUZZY_LENGTH:
             continue
-        score = SequenceMatcher(None, query, candidate["latin"].lower()).ratio()
+        score = max(SequenceMatcher(None, q, cand_latin).ratio() for q in queries)
         if score > best_score:
             best, best_score = dict(candidate), score
     if best is None or best_score < FUZZY_THRESHOLD:
@@ -64,17 +79,23 @@ def best_fuzzy_match(connection: sqlite3.Connection, latin: str) -> dict | None:
 
 
 def find_word(connection: sqlite3.Connection, aksara: str, latin: str) -> dict | None:
-    """Cari entri kamus: persis dulu (aksara atau latin), lalu kemiripan latin.
-
-    Hasil selalu punya ``match`` ("exact" atau "fuzzy") supaya pemanggil bisa
-    membedakan makna pasti dari tebakan.
-    """
+    """Cari entri kamus: persis dulu (penuh atau tanpa awalan jalan), lalu kemiripan latin."""
     row = connection.execute(
         f"SELECT {_COLUMNS} FROM vocabulary WHERE aksara = ? OR lower(latin) = lower(?)",
-        (aksara, latin),
+        (aksara, latin.strip()),
     ).fetchone()
     if row:
         return {**dict(row), "match": "exact", "score": 1.0}
+
+    core_latin = strip_street_prefix(latin)
+    if core_latin.lower() != latin.strip().lower():
+        row_core = connection.execute(
+            f"SELECT {_COLUMNS} FROM vocabulary WHERE lower(latin) = lower(?)",
+            (core_latin,),
+        ).fetchone()
+        if row_core:
+            return {**dict(row_core), "match": "exact", "score": 1.0}
+
     return best_fuzzy_match(connection, latin)
 
 
@@ -85,4 +106,3 @@ def remember_audio(connection: sqlite3.Connection, aksara: str, audio_file: str)
         (audio_file, aksara, audio_file),
     )
     connection.commit()
-

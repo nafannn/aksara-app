@@ -23,6 +23,8 @@ except ImportError:  # pragma: no cover - exercised by the local runner
 
 
 DEFAULT_MAX_BYTES = 8 * 1024 * 1024
+MAX_IMAGE_PIXELS = 25_000_000
+MAX_OCR_SIDE = 2400
 SEED_AUDIO_DIR = Path(__file__).resolve().parent / "audio_seed"
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 
@@ -66,6 +68,7 @@ def resolve_meaning(
     is_single_cluster: bool,
     google_key: str,
     google_script_url: str,
+    translate_timeout: float = 5.0,
 ) -> tuple[str | None, str | None, str | None]:
     """Tentukan makna beserta asalnya: kamus, mirip, terjemahan, atau bacaan.
 
@@ -78,7 +81,9 @@ def resolve_meaning(
     if is_single_cluster:
         # Satu gugus: tidak ada kata yang bisa dicari, jadi tampilkan bacaannya saja.
         return latin, "bacaan", None
-    translated = translate_sundanese_to_indonesian(latin, google_key, google_script_url)
+    translated = translate_sundanese_to_indonesian(
+        latin, google_key, google_script_url, timeout=translate_timeout
+    )
     return (translated, "terjemahan", None) if translated else (None, None, None)
 
 
@@ -138,6 +143,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         GOOGLE_TRANSLATE_SCRIPT_URL=os.getenv("GOOGLE_TRANSLATE_SCRIPT_URL", ""),
         GOOGLE_TRANSLATE_API_KEY=os.getenv("GOOGLE_TRANSLATE_API_KEY", ""),
         TTS_TIMEOUT=float(os.getenv("AKSARA_TTS_TIMEOUT", "5")),
+        TRANSLATE_TIMEOUT=float(os.getenv("AKSARA_TRANSLATE_TIMEOUT", "5")),
+        MAX_IMAGE_PIXELS=int(os.getenv("AKSARA_MAX_IMAGE_PIXELS", str(MAX_IMAGE_PIXELS))),
         SERVE_FRONTEND=os.getenv("AKSARA_SERVE_FRONTEND", "") == "1",
         FRONTEND_DIR=os.getenv("AKSARA_FRONTEND_DIR", str(FRONTEND_DIST)),
     )
@@ -151,6 +158,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         response.headers["Access-Control-Allow-Origin"] = allowed_origin
         response.headers["Access-Control-Allow-Headers"] = "Content-Type"
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        if allowed_origin != "*":
+            response.headers["Vary"] = "Origin"
         return response
 
     Path(app.config["DATABASE"]).parent.mkdir(parents=True, exist_ok=True)
@@ -183,6 +192,16 @@ def create_app(test_config: dict | None = None) -> Flask:
             return jsonify(success=False, message="Dependensi image processing belum terpasang"), 500
         if image is None:
             return jsonify(success=False, message="Berkas bukan gambar yang valid"), 400
+        ih, iw = image.shape[:2]
+        if ih * iw > app.config["MAX_IMAGE_PIXELS"]:
+            return jsonify(success=False, message="Resolusi gambar terlalu besar"), 413
+        if max(ih, iw) > MAX_OCR_SIDE:
+            scale = MAX_OCR_SIDE / max(ih, iw)
+            image = cv2.resize(
+                image,
+                (max(1, int(iw * scale)), max(1, int(ih * scale))),
+                interpolation=cv2.INTER_AREA,
+            )
 
         try:
             from aksara.recognize import recognize
@@ -216,9 +235,11 @@ def create_app(test_config: dict | None = None) -> Flask:
                 len(translated.chars) <= 1,
                 app.config["GOOGLE_TRANSLATE_API_KEY"],
                 app.config["GOOGLE_TRANSLATE_SCRIPT_URL"],
+                translate_timeout=app.config["TRANSLATE_TIMEOUT"],
             )
+            exact_word = word if (word and word.get("match") == "exact") else None
             audio_file = cached_audio(
-                word.get("audio_file") if word else None, app.config["AUDIO_DIR"]
+                exact_word.get("audio_file") if exact_word else None, app.config["AUDIO_DIR"]
             )
             if not audio_file:
                 # Audio bawaan memakai nama deterministik yang sama dengan TTS.
@@ -234,8 +255,8 @@ def create_app(test_config: dict | None = None) -> Flask:
                     app.config["APIPEDIA_VOICE"],
                     timeout=app.config["TTS_TIMEOUT"],
                 )
-                # Simpan nama berkasnya supaya permintaan berikutnya tidak memanggil TTS lagi.
-                if audio_file and word:
+                # Simpan nama berkas hanya pada kecocokan persis agar tidak salah mengaitkan audio kata mirip.
+                if audio_file and exact_word and exact_word.get("aksara") == aksara:
                     remember_audio(connection, aksara, audio_file)
         finally:
             connection.close()
