@@ -28,19 +28,53 @@ export function loadPhoto(source) {
   })
 }
 
+export const MAX_CROP_SIDE = 1280
+export const MAX_UPLOAD_BYTES = 8 * 1024 * 1024
+
 export async function cropPhoto(source, rect) {
   const image = await loadPhoto(source)
   const area = cropPixels(rect, image.naturalWidth, image.naturalHeight)
+  const scale = Math.min(1, MAX_CROP_SIDE / Math.max(area.width, area.height))
+  const outWidth = Math.max(1, Math.round(area.width * scale))
+  const outHeight = Math.max(1, Math.round(area.height * scale))
   const canvas = document.createElement('canvas')
   try {
-    canvas.width = area.width
-    canvas.height = area.height
+    canvas.width = outWidth
+    canvas.height = outHeight
     const context = canvas.getContext('2d')
     if (!context) throw new Error('Editor foto tidak tersedia pada browser ini.')
-    context.drawImage(image, area.x, area.y, area.width, area.height, 0, 0, area.width, area.height)
+    context.drawImage(image, area.x, area.y, area.width, area.height, 0, 0, outWidth, outHeight)
     // PNG avoids another lossy encode after camera capture; native pixels stay intact.
     return canvas.toDataURL('image/png')
   } finally { canvas.width = canvas.height = 0 }
+}
+
+export function readUploadedPhoto(file) {
+  return new Promise((resolve, reject) => {
+    if (!(file instanceof Blob) || !file.size) {
+      return reject(new Error('Pilih foto yang valid terlebih dahulu.'))
+    }
+    if (!['image/jpeg', 'image/png'].includes(file.type)) {
+      return reject(new Error('Format foto belum didukung. Pilih berkas JPG atau PNG.'))
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      return reject(new Error('Ukuran foto terlalu besar (maksimal 8 MB).'))
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      reader.onload = reader.onerror = null
+      if (typeof reader.result === 'string' && /^data:image\/(?:jpeg|png);base64,/.test(reader.result)) {
+        resolve(reader.result)
+      } else {
+        reject(new Error('Foto tidak dapat dibaca. Silakan pilih berkas lain.'))
+      }
+    }
+    reader.onerror = () => {
+      reader.onload = reader.onerror = null
+      reject(new Error('Foto tidak dapat dibaca. Silakan pilih berkas lain.'))
+    }
+    reader.readAsDataURL(file)
+  })
 }
 
 export function photoFile(source) {

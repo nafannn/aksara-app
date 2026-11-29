@@ -10,6 +10,7 @@ function SpeakerIcon() {
 function AudioSource({ source }) {
   const player = useRef(null)
   const [status, setStatus] = useState('loading')
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     const audio = new Audio()
     player.current = audio
@@ -34,7 +35,7 @@ function AudioSource({ source }) {
       clearTimeout(timeout); audio.pause(); audio.removeAttribute('src'); audio.load()
       player.current = null
     }
-  }, [source])
+  }, [source, attempt])
   async function toggle() {
     try {
       if (status === 'playing') player.current?.pause()
@@ -46,7 +47,7 @@ function AudioSource({ source }) {
       <SpeakerIcon />{status === 'loading' ? 'Memuat Audio…' : status === 'playing' ? 'Jeda Pengucapan' : 'Dengarkan Pengucapan'}
     </Button>
     <p role="status">{status === 'error' ? 'Audio tidak dapat diputar. Periksa koneksi atau coba muat ulang audio.' : status === 'loading' ? 'Menyiapkan berkas pengucapan.' : ''}</p>
-    {status === 'error' && <Button variant="tertiary" onClick={() => { setStatus('loading'); player.current?.load() }}>Muat Ulang Audio</Button>}
+    {status === 'error' && <Button variant="tertiary" onClick={() => { setStatus('loading'); setAttempt((value) => value + 1) }}>Muat Ulang Audio</Button>}
   </div>
 }
 

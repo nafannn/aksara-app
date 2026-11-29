@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { adjustCrop, cropPixels, photoFile, cropPhoto } from './photo.js'
+import { adjustCrop, cropPixels, photoFile, cropPhoto, readUploadedPhoto, MAX_UPLOAD_BYTES } from './photo.js'
 
 test('moving crop remains within all four image edges', () => {
   const rect = { x: .2, y: .3, width: .5, height: .4 }
@@ -47,4 +47,35 @@ test('crop uses original pixels, handles canvas failure, and frees canvas memory
     await assert.rejects(cropPhoto('original', { x: 0, y: 0, width: 1, height: 1 }), /tidak tersedia/)
     await assert.rejects(cropPhoto(null, {}), /belum tersedia/)
   } finally { globalThis.Image = oldImage; globalThis.document = oldDocument }
+})
+test('crop downscales oversized crops proportionally to cap PNG payload size', async () => {
+  const oldImage = globalThis.Image
+  const oldDocument = globalThis.document
+  let args
+  const canvas = { width: 0, height: 0, getContext: () => ({ drawImage: (...values) => { args = values } }), toDataURL: () => 'data:image/png;base64,aA==' }
+  globalThis.Image = class { naturalWidth = 4000; naturalHeight = 2000; set src(value) { this.source = value; this.onload() } }
+  globalThis.document = { createElement: () => canvas }
+  try {
+    await cropPhoto('huge', { x: 0, y: 0, width: 1, height: 1 })
+    assert.deepEqual(args.slice(1), [0, 0, 4000, 2000, 0, 0, 1280, 640])
+  } finally { globalThis.Image = oldImage; globalThis.document = oldDocument }
+})
+test('readUploadedPhoto validates format, size limit, and returns Data URL', async () => {
+  const oldReader = globalThis.FileReader
+  globalThis.FileReader = class {
+    readAsDataURL(blob) {
+      this.result = `data:${blob.type};base64,YWJj`
+      this.onload()
+    }
+  }
+  try {
+    await assert.rejects(readUploadedPhoto(null), /valid/)
+    await assert.rejects(readUploadedPhoto(new Blob([], { type: 'image/jpeg' })), /valid/)
+    await assert.rejects(readUploadedPhoto(new Blob(['gif'], { type: 'image/gif' })), /JPG atau PNG/)
+    const tooLarge = { size: MAX_UPLOAD_BYTES + 1, type: 'image/jpeg' }
+    Object.setPrototypeOf(tooLarge, Blob.prototype)
+    await assert.rejects(readUploadedPhoto(tooLarge), /8 MB/)
+    const valid = new Blob(['abc'], { type: 'image/jpeg' })
+    assert.equal(await readUploadedPhoto(valid), 'data:image/jpeg;base64,YWJj')
+  } finally { globalThis.FileReader = oldReader }
 })

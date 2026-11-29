@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './App.css'
 import Button from './components/Button'
 import aksaraLogo from './assets/logo-aksara.png'
@@ -39,36 +39,56 @@ function App() {
   const [recognitionResult, setRecognitionResult] = useState(null)
   const [recognitionError, setRecognitionError] = useState('')
   const [recognizing, setRecognizing] = useState(false)
+  const abortRef = useRef(null)
+
+  useEffect(() => () => abortRef.current?.abort(), [])
 
   function clearPhoto() { setPhoto(null); setCroppedPhoto(null); setCrop(null) }
-  function goHome() { clearPhoto(); setPage('home') }
-  function retake() { clearPhoto(); setPage('camera') }
+  function goHome() { abortRef.current?.abort(); abortRef.current = null; clearPhoto(); setPage('home') }
+  function retake() { abortRef.current?.abort(); abortRef.current = null; clearPhoto(); setPage('camera') }
+  function cancelProcessing() {
+    abortRef.current?.abort()
+    abortRef.current = null
+    setRecognizing(false)
+    setPage('preview')
+  }
   async function recognizeSelectedPhoto(file) {
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
     setRecognitionError('')
     setRecognizing(true)
     setPage('processing')
     try {
       const endpoint = resolveEndpoint(window.location.search, import.meta.env.VITE_API_URL)
-      const result = await recognizePhoto(file, { endpoint })
+      const result = await recognizePhoto(file, { endpoint, signal: controller.signal })
+      if (controller.signal.aborted) return
       setRecognitionResult(result)
       setPage('result')
     } catch (error) {
+      if (controller.signal.aborted || error?.name === 'AbortError') return
       setRecognitionError(error instanceof Error ? error.message : 'Foto belum berhasil diproses.')
       setPage('preview')
     } finally {
-      setRecognizing(false)
+      if (abortRef.current === controller) {
+        abortRef.current = null
+        setRecognizing(false)
+      }
     }
   }
-  function usePhoto() { recognizeSelectedPhoto(photoFile(croppedPhoto || photo)) }
+  function usePhoto() {
+    try { recognizeSelectedPhoto(photoFile(croppedPhoto || photo)) }
+    catch (error) { setRecognitionError(error instanceof Error ? error.message : 'Foto belum siap digunakan.') }
+  }
 
   if (page === 'camera') return <GuidedCamera onBack={goHome} onCapture={(image) => { clearPhoto(); setPhoto(image); setPage('preview') }} />
   if (page === 'crop') return <PhotoCrop original={photo} initialCrop={crop} onCancel={() => setPage('preview')} onDone={(image, area) => { setCroppedPhoto(image); setCrop(area); setPage('preview') }} />
   if (page === 'preview') return <PhotoPreview key={croppedPhoto || photo || 'empty'} image={croppedPhoto || photo} cropped={Boolean(croppedPhoto)} onCrop={() => setPage('crop')} onReset={() => { setCroppedPhoto(null); setCrop(null) }} onUse={usePhoto} onRetake={retake} error={recognitionError} />
-  if (page === 'processing') return <ProcessingPage error={recognitionError} recognizing={recognizing} onBack={() => setPage('preview')} />
+  if (page === 'processing') return <ProcessingPage error={recognitionError} recognizing={recognizing} onBack={cancelProcessing} />
 
   if (page === 'result' && recognitionResult) return <ResultPage data={recognitionResult} onBack={goHome} onScanAgain={retake} />
 
-  if (page === 'result-demo') return <ResultPage data={bandungDemo} isDemo allowDemoSave onBack={() => setPage('ready')} onScanAgain={retake} />
+  if (page === 'result-demo') return <ResultPage data={bandungDemo} isDemo allowDemoSave onBack={() => setPage('home')} onScanAgain={retake} />
 
   if (page === 'history') return <HistoryPage onBack={() => setPage('home')} onScan={retake} onSelect={(record) => { setHistoryRecord(record); setPage('history-result') }} />
   if (page === 'history-result' && historyRecord) return <ResultPage key={historyRecord.id} data={historyRecord.result} isDemo={historyRecord.source === 'demo'} onBack={() => setPage('history')} onScanAgain={retake} />

@@ -1,6 +1,7 @@
 import Button from './Button'
 import { useEffect, useRef, useState } from 'react'
 import { cameraMessages, cameraProblem, capturePhoto, createCameraSession } from '../lib/camera'
+import { readUploadedPhoto } from '../lib/photo'
 import './ScanFlow.css'
 
 export function ScanHeader({ title, onBack }) {
@@ -11,6 +12,7 @@ export function ScanHeader({ title, onBack }) {
 
 export default function GuidedCamera({ onBack, onCapture }) {
   const videoRef = useRef(null)
+  const fileInputRef = useRef(null)
   const [attempt, setAttempt] = useState(0)
   const [status, setStatus] = useState('starting')
   const [error, setError] = useState('')
@@ -49,10 +51,23 @@ export default function GuidedCamera({ onBack, onCapture }) {
     try { onCapture(capturePhoto(videoRef.current, document.createElement('canvas'))) }
     catch (reason) { setCaptureError(reason.message) }
   }
+  function openGallery() { fileInputRef.current?.click() }
+  async function selectFile(event) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    try {
+      setCaptureError('')
+      onCapture(await readUploadedPhoto(file))
+    } catch (reason) {
+      setCaptureError(reason instanceof Error ? reason.message : 'Foto tidak dapat dibuka.')
+    }
+  }
 
   return <main className="home-shell scan-flow">
     <ScanHeader title="Scan Aksara" onBack={onBack} />
-    <p className="scan-intro" id="camera-instruction">Posisikan tulisan Aksara Sunda di dalam bingkai.</p>
+    <p className="scan-intro" id="camera-instruction">Posisikan tulisan Aksara Sunda di dalam bingkai, atau pilih foto dari galeri.</p>
+    <input ref={fileInputRef} type="file" accept="image/jpeg,image/png" hidden onChange={selectFile} />
     <div className="camera-stage">
       <video ref={videoRef} autoPlay muted playsInline aria-label="Pratinjau kamera langsung" />
       {!problem && <>
@@ -60,9 +75,13 @@ export default function GuidedCamera({ onBack, onCapture }) {
         <p className="camera-hint">Pastikan seluruh tulisan Aksara Sunda terlihat jelas dan tidak terpotong</p>
       </>}
       {status === 'starting' && !problem && <p className="camera-wait" role="status">Menunggu izin dan membuka kamera…</p>}
-      {problem && <div className="camera-problem" role="alert"><span aria-hidden="true">✧</span><h2>Kamera belum tersedia</h2><p>{problem}</p>{secure && supported && <Button variant="primary" onClick={retry}>Coba Lagi</Button>}</div>}
+      {problem && <div className="camera-problem" role="alert"><span aria-hidden="true">✧</span><h2>Kamera belum tersedia</h2><p>{problem}</p><div className="camera-problem-actions">{secure && supported && <Button variant="primary" onClick={retry}>Coba Lagi</Button>}<Button variant="secondary" onClick={openGallery}>Pilih Foto dari Galeri</Button></div></div>}
     </div>
-    <div className="capture-controls"><button type="button" className="shutter-button" aria-label="Ambil foto Aksara Sunda" aria-describedby="camera-instruction" disabled={status !== 'ready' || Boolean(problem)} onClick={capture}><span /></button><span>Ambil Foto</span></div>
+    <div className="capture-controls">
+      <button type="button" className="shutter-button" aria-label="Ambil foto Aksara Sunda" aria-describedby="camera-instruction" disabled={status !== 'ready' || Boolean(problem)} onClick={capture}><span /></button>
+      <span>Ambil Foto</span>
+      <Button variant="secondary" className="gallery-button" onClick={openGallery}>Pilih Foto dari Galeri</Button>
+    </div>
     {captureError && <p className="capture-error" role="alert">{captureError}</p>}
     <p className="scan-note">Bingkai hanya panduan posisi, bukan deteksi otomatis.</p>
   </main>

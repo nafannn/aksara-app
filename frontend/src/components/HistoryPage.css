@@ -18,4 +18,5 @@
 .history-empty p { font-size: 12px; color: #687767; line-height: 1.9; margin: 16px 0 28px; }
 .history-page .capture-error { margin: 16px 0; }
 .history-save-status { font-size: 11px; line-height: 1.8; margin-top: 10px; color: #596b5d; }
+.history-clear { margin-top: 14px; }
 
