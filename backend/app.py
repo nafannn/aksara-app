@@ -147,6 +147,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         MAX_IMAGE_PIXELS=int(os.getenv("AKSARA_MAX_IMAGE_PIXELS", str(MAX_IMAGE_PIXELS))),
         SERVE_FRONTEND=os.getenv("AKSARA_SERVE_FRONTEND", "") == "1",
         FRONTEND_DIR=os.getenv("AKSARA_FRONTEND_DIR", str(FRONTEND_DIST)),
+        ALLOW_API_DEBUG=os.getenv("AKSARA_ALLOW_API_DEBUG", "") == "1",
     )
     if test_config:
         app.config.update(test_config)
@@ -203,15 +204,20 @@ def create_app(test_config: dict | None = None) -> Flask:
                 interpolation=cv2.INTER_AREA,
             )
 
+        want_debug = bool(
+            app.config.get("ALLOW_API_DEBUG")
+            and (request.args.get("debug") == "1" or request.form.get("debug") == "1")
+        )
         try:
             from aksara.recognize import recognize
-            result = recognize(image)
+            result = recognize(image, debug=True) if want_debug else recognize(image)
         except Exception:
             app.logger.exception("recognition failed")
             return jsonify(success=False, message="Gagal memproses gambar"), 500
 
         aksara = result.get("aksara", "")
         confidence = float(result.get("confidence", 0.0))
+        debug_payload = {"debug": result["debug"]} if (want_debug and "debug" in result) else {}
         if not aksara.strip():
             return jsonify(
                 success=False,
@@ -223,6 +229,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 audio_url=None,
                 character_details=[],
                 confidence=confidence,
+                **debug_payload,
             )
 
         translated = transliterate(aksara)
@@ -271,6 +278,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             audio_url=audio_url,
             character_details=character_details(translated.chars),
             confidence=confidence,
+            **debug_payload,
         )
 
     @app.get("/audio/<path:filename>")

@@ -26,7 +26,7 @@ import tensorflow as tf
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from aksara import charset, config  # noqa: E402
 from aksara.model import build_model, ctc_loss, greedy_decode  # noqa: E402
-from aksara.preprocess import preprocess  # noqa: E402
+from aksara.preprocess import dataset_line_autocrop_default, preprocess  # noqa: E402
 
 
 class WarmupCosineDecay(tf.keras.optimizers.schedules.LearningRateSchedule):
@@ -99,12 +99,13 @@ def _prep_one_task(task):
     img = _read_image(path)
     if img is None:
         return []
-    out = [(preprocess(img, h=img_h, w=img_w), lab)]
+    use_autocrop = dataset_line_autocrop_default()
+    out = [(preprocess(img, h=img_h, w=img_w, line_autocrop=use_autocrop), lab)]
     if raw_jitter_copies > 0:
         rng = random.Random(seed)
         for _ in range(raw_jitter_copies):
             aug_im = _jitter_raw_image(img, rng)
-            out.append((preprocess(aug_im, h=img_h, w=img_w), lab))
+            out.append((preprocess(aug_im, h=img_h, w=img_w, line_autocrop=use_autocrop), lab))
     return out
 
 

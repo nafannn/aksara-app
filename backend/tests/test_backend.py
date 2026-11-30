@@ -1,5 +1,11 @@
 import base64
 from io import BytesIO
+from pathlib import Path
+import sys
+
+_BACKEND_DIR = Path(__file__).resolve().parent.parent
+if str(_BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(_BACKEND_DIR))
 
 from app import create_app
 
@@ -258,3 +264,85 @@ def test_unchanged_machine_translation_echo_is_ignored():
     assert _clean_translation("jidt", "jidt") is None
     assert _clean_translation("  Jidt ", "jidt") is None
     assert _clean_translation("cai", "air") == "air"
+
+
+def _make_cropped_aksara_png(text: str = "ᮊᮥᮏᮀ") -> bytes:
+    from pathlib import Path
+    import cv2
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFont
+
+    font_path = Path(__file__).resolve().parents[2] / "vision" / "fonts" / "NotoSansSundanese-Regular.ttf"
+    im = Image.new("RGB", (700, 160), (35, 85, 40))
+    font = ImageFont.truetype(str(font_path), 56)
+    ImageDraw.Draw(im).text((80, 48), text, font=font, fill=(245, 245, 245))
+    bgr = cv2.cvtColor(np.array(im), cv2.COLOR_RGB2BGR)
+    ok, buf = cv2.imencode(".png", bgr)
+    assert ok
+    return buf.tobytes()
+
+
+def test_real_inference_endpoint_skips_line_autocrop_by_default(tmp_path, monkeypatch):
+    import aksara.preprocess as pp
+
+    monkeypatch.delenv("AKSARA_MOCK", raising=False)
+    monkeypatch.delenv("AKSARA_LINE_AUTOCROP", raising=False)
+    monkeypatch.delenv("AKSARA_RECOGNIZE_LINE_AUTOCROP", raising=False)
+
+    def _forbid_autocrop(*_args, **_kwargs):
+        raise AssertionError("Endpoint /api/recognize tidak boleh memanggil select_text_line secara default")
+
+    monkeypatch.setattr(pp, "select_text_line", _forbid_autocrop)
+
+    png_bytes = _make_cropped_aksara_png("ᮊᮥᮏᮀ")
+    client = make_client(tmp_path, seed=[("ᮊᮥᮏᮀ", "kujang", "Senjata tradisional Sunda", None)])
+    response = post_image(client, data=png_bytes, name="crop.png")
+    assert response.status_code == 200
+    body = response.json
+    assert body["success"] is True
+    assert body["aksara"] == "ᮊᮥᮏᮀ"
+    assert body["latin"] == "kujang"
+    assert body["meaning"] == "Senjata tradisional Sunda"
+    assert body["meaning_source"] == "kamus"
+    assert 0.0 < body["confidence"] <= 1.0
+    assert "debug" not in body
+
+
+def test_debug_options_stay_opt_in_and_preserve_normal_api_response(tmp_path, monkeypatch):
+    monkeypatch.setenv("AKSARA_MOCK", "1")
+    debug_dir = tmp_path / "debug_artifacts"
+    monkeypatch.setenv("AKSARA_DEBUG_DIR", str(debug_dir))
+
+    # 1. Default deployment (ALLOW_API_DEBUG=False): bahkan jika klien mengirim ?debug=1,
+    #    respons JSON tetap bersih sesuai kontrak API, sementara AKSARA_DEBUG_DIR menyimpan berkas di server.
+    client_default = make_client(tmp_path)
+    resp_normal = client_default.post(
+        "/api/recognize?debug=1",
+        data={"image": (BytesIO(_make_cropped_aksara_png("ᮘᮢᮌ")), "crop.png", "image/png")},
+        content_type="multipart/form-data",
+    )
+    assert resp_normal.status_code == 200
+    assert "debug" not in resp_normal.json
+    run_dirs = [p for p in debug_dir.iterdir() if p.is_dir()]
+    assert len(run_dirs) == 1
+    assert (run_dirs[0] / "00_summary_panel.png").is_file()
+    assert (run_dirs[0] / "06_final_48x256.png").is_file()
+    assert (run_dirs[0] / "meta.json").is_file()
+
+    # 2. Saat ALLOW_API_DEBUG=True, request biasa tetap bersih; request dengan ?debug=1 mengembalikan tahapan.
+    monkeypatch.delenv("AKSARA_DEBUG_DIR", raising=False)
+    client_dbg = make_client(tmp_path, ALLOW_API_DEBUG=True)
+    resp_plain = post_image(client_dbg, data=_make_cropped_aksara_png("ᮘᮢᮌ"))
+    assert "debug" not in resp_plain.json
+
+    resp_dbg = client_dbg.post(
+        "/api/recognize?debug=1",
+        data={"image": (BytesIO(_make_cropped_aksara_png("ᮘᮢᮌ")), "crop.png", "image/png")},
+        content_type="multipart/form-data",
+    )
+    assert resp_dbg.status_code == 200
+    dbg = resp_dbg.json["debug"]
+    assert dbg["line_autocrop"] is False
+    assert dbg["output_shape"] == [48, 256]
+    assert dbg["stages"]["select_text_line"] is None
+    assert dbg["stages"]["final_canvas"].startswith("data:image/png;base64,")

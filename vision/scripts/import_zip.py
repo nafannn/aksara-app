@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from aksara import charset  # noqa: E402
 from aksara.model import greedy_decode  # noqa: E402
-from aksara.preprocess import preprocess  # noqa: E402
+from aksara.preprocess import dataset_line_autocrop_default, preprocess  # noqa: E402
 
 IMAGE_EXT = {".png", ".jpg", ".jpeg"}
 
@@ -70,7 +70,7 @@ def main() -> int:
         if img is None:
             print("gagal baca:", name)
             continue
-        prep = preprocess(img, h=img_h, w=img_w)
+        prep = preprocess(img, h=img_h, w=img_w, line_autocrop=dataset_line_autocrop_default())
         cv2.imwrite(os.path.join(args.out, "masuk-model", f"{os.path.splitext(name)[0]}.png"),
                     cv2.resize(prep, (img_w * 3, img_h * 3), interpolation=cv2.INTER_NEAREST))
         x = prep.astype(np.float32)[None, ..., None] / 255.0

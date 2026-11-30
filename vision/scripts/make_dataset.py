@@ -10,12 +10,13 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from aksara import config, synth  # noqa: E402
-from aksara.preprocess import preprocess  # noqa: E402
+from aksara.preprocess import dataset_line_autocrop_default, preprocess  # noqa: E402
 
 
 def _generate_chunk(args):
     count, base_seed, fonts, seeds, char_csv, real_compose_prob, want_raw = args
     rng = random.Random(base_seed)
+    use_autocrop = dataset_line_autocrop_default()
     glyph_bank = synth.load_real_glyph_bank(char_csv) if (char_csv and real_compose_prob > 0) else {}
     xs, ys, raws = [], [], []
     for i in range(count):
@@ -24,7 +25,7 @@ def _generate_chunk(args):
             raw = synth.render_real_composed_photo(clean, glyph_bank, fonts, rng)
         else:
             raw = synth.render_photo(clean, fonts, rng, vis_text=vis)
-        xs.append(preprocess(raw))
+        xs.append(preprocess(raw, line_autocrop=use_autocrop))
         ys.append(clean)
         if want_raw and i < 24:
             raws.append(raw)

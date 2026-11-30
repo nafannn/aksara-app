@@ -16,7 +16,7 @@ import tensorflow as tf
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from aksara import charset  # noqa: E402
 from aksara.model import greedy_decode  # noqa: E402
-from aksara.preprocess import preprocess  # noqa: E402
+from aksara.preprocess import dataset_line_autocrop_default, preprocess  # noqa: E402
 
 
 def read_image(path):
@@ -33,6 +33,13 @@ ap.add_argument("--synth", default=None)
 ap.add_argument("--real_csv", default=None)
 ap.add_argument("--data", default="data")
 ap.add_argument("--json_out", default=None)
+ap.add_argument(
+    "--line-autocrop",
+    dest="line_autocrop",
+    action=argparse.BooleanOptionalAction,
+    default=None,
+    help="jalankan select_text_line() pada foto asli (default: mengikuti AKSARA_DATASET_LINE_AUTOCROP=1)",
+)
 a = ap.parse_args()
 
 model = tf.keras.models.load_model(a.model, compile=False)
@@ -47,12 +54,13 @@ if a.synth:
     Y = [charset.normalize_aksara(str(s)) for s in d["y"]]
     K = [""] * len(Y)
 else:
+    use_autocrop = dataset_line_autocrop_default() if a.line_autocrop is None else a.line_autocrop
     base = os.path.dirname(a.real_csv)
     X, Y, K = [], [], []
     for r in csv.DictReader(open(a.real_csv, encoding="utf-8")):
         im = read_image(os.path.join(base, r["file"]))
         if im is not None:
-            X.append(preprocess(im, h=img_h, w=img_w))
+            X.append(preprocess(im, h=img_h, w=img_w, line_autocrop=use_autocrop))
             Y.append(charset.normalize_aksara(r["label"]))
             K.append(r.get("kondisi", ""))
     X = np.stack(X)

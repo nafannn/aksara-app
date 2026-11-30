@@ -1,23 +1,59 @@
 """Preprocessing OpenCV (A2): foto crop baris aksara -> citra model (IMG_H x IMG_W, uint8).
 
-Urutan:
+Urutan default (input crop satu baris dari aplikasi web / `PhotoCrop.jsx`):
 1. Grayscale & deteksi polaritas idempoten berbasis distribusi persentil lokal
    (tahan terhadap plang tiga-level: bayangan besi gelap + pelat hijau + huruf putih).
-2. Pemisahan baris Aksara Sunda otomatis (`select_text_line`):
-   - Memotong garis pembatas horizontal pada plang jalan dwibahasa (Latin di atas,
-     Aksara Sunda di bawah) setelah pelurusan kemiringan (*deskew*).
-   - Mengabaikan teks keterangan/transliterasi kecil di bawah baris aksara utama.
-   - Memilih pita berstruktur rarangkén Aksara Sunda bila terdapat dua baris seukuran.
-3. Pelurusan kemiringan (*deskew*), crop rapat ke area tinta, CLAHE + *denoise* ringan,
-   dan penempatan proporsional ke kanvas (IMG_H x IMG_W).
+2. Pembatasan resolusi kerja (`limit_size`), pelurusan kemiringan (*deskew*),
+   crop rapat ber-margin aman ke area tinta (`crop_to_text`), CLAHE + *denoise* ringan,
+   dan penempatan proporsional ke kanvas (`IMG_H x IMG_W`).
+
+Mode opsional `line_autocrop=True` (`select_text_line`):
+- Dipakai bila input belum dipotong menjadi satu baris aksara (mis. foto plang jalan
+  dwibahasa atau arsip dataset yang masih memuat baris Latin / garis pembatas).
+- Tidak dijalankan secara default pada input crop manual agar tidak memotong bagian
+  aksara atau rarangkén untuk kedua kalinya (*double cropping*).
 """
+from __future__ import annotations
+
+import base64
 import os
+from pathlib import Path
 
 import cv2
 import numpy as np
 from .config import IMG_H, IMG_W
 
-LINE_AUTOCROP = os.environ.get("AKSARA_LINE_AUTOCROP", "1") == "1"
+# Default untuk input satu baris hasil crop manual (aplikasi web / pemanggilan langsung):
+# pemilihan baris otomatis dimatikan agar tidak terjadi double cropping.
+_INITIAL_LINE_AUTOCROP = os.environ.get("AKSARA_LINE_AUTOCROP", "0") == "1"
+LINE_AUTOCROP = _INITIAL_LINE_AUTOCROP
+
+# Default terpisah untuk pipeline dataset/pelatihan/evaluasi batch yang masih dapat memuat
+# foto plang dwibahasa utuh atau garis pembatas horizontal.
+_INITIAL_DATASET_LINE_AUTOCROP = os.environ.get("AKSARA_DATASET_LINE_AUTOCROP", "1") == "1"
+DATASET_LINE_AUTOCROP = _INITIAL_DATASET_LINE_AUTOCROP
+
+
+def resolve_line_autocrop(line_autocrop: bool | None = None) -> bool:
+    """Tentukan apakah `select_text_line()` perlu dijalankan pada pemanggilan ini."""
+    if line_autocrop is not None:
+        return bool(line_autocrop)
+    if LINE_AUTOCROP != _INITIAL_LINE_AUTOCROP:
+        return bool(LINE_AUTOCROP)
+    if "AKSARA_LINE_AUTOCROP" in os.environ:
+        return os.environ["AKSARA_LINE_AUTOCROP"] == "1"
+    return bool(LINE_AUTOCROP)
+
+
+def dataset_line_autocrop_default() -> bool:
+    """Default pemilihan baris untuk skrip dataset, pelatihan, dan evaluasi batch."""
+    if DATASET_LINE_AUTOCROP != _INITIAL_DATASET_LINE_AUTOCROP:
+        return bool(DATASET_LINE_AUTOCROP)
+    if "AKSARA_DATASET_LINE_AUTOCROP" in os.environ:
+        return os.environ["AKSARA_DATASET_LINE_AUTOCROP"] == "1"
+    if "AKSARA_LINE_AUTOCROP" in os.environ:
+        return os.environ["AKSARA_LINE_AUTOCROP"] == "1"
+    return bool(DATASET_LINE_AUTOCROP)
 
 
 def to_gray(img: np.ndarray) -> np.ndarray:
@@ -96,14 +132,22 @@ def estimate_skew(gray: np.ndarray, max_angle: float = 10.0, step: float = 0.5) 
     return best
 
 
-def deskew(gray: np.ndarray, max_angle: float = 10.0, step: float = 0.5) -> np.ndarray:
+def deskew_with_angle(
+    gray: np.ndarray, max_angle: float = 10.0, step: float = 0.5
+) -> tuple[np.ndarray, float]:
     a = estimate_skew(gray, max_angle=max_angle, step=step)
     if abs(a) < 0.5:
-        return gray
+        return gray, 0.0
     h, w = gray.shape
     M = cv2.getRotationMatrix2D((w / 2, h / 2), a, 1.0)
-    return cv2.warpAffine(gray, M, (w, h), flags=cv2.INTER_LINEAR,
-                          borderMode=cv2.BORDER_REPLICATE)
+    rotated = cv2.warpAffine(gray, M, (w, h), flags=cv2.INTER_LINEAR,
+                             borderMode=cv2.BORDER_REPLICATE)
+    return rotated, float(a)
+
+
+def deskew(gray: np.ndarray, max_angle: float = 10.0, step: float = 0.5) -> np.ndarray:
+    rotated, _ = deskew_with_angle(gray, max_angle=max_angle, step=step)
+    return rotated
 
 
 def crop_to_text(gray: np.ndarray, margin_x: float = 0.05, margin_y: float = 0.12) -> np.ndarray:
@@ -296,19 +340,233 @@ def select_text_line(gray: np.ndarray, was_dark_plate: bool = False,
     return gray
 
 
-def preprocess(img: np.ndarray, h: int = IMG_H, w: int = IMG_W) -> np.ndarray:
-    """Foto crop (BGR/gray, uint8) -> (h, w) uint8, teks gelap di latar terang."""
-    g = to_gray(img)
-    was_dark = is_dark_background(g)
-    g = (255 - g) if was_dark else g
+def _encode_png_bytes(image: np.ndarray) -> bytes:
+    ok, buf = cv2.imencode(".png", image)
+    if not ok:
+        raise RuntimeError("Gagal mengenkode citra ke PNG")
+    return buf.tobytes()
 
-    if was_dark:
-        # Plang jalan sering miring; luruskan dulu supaya garis pembatas horizontal sejajar.
-        g = deskew(g)
-    if LINE_AUTOCROP:
+
+def _write_png(path: Path, image: np.ndarray) -> str:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(_encode_png_bytes(image))
+    return str(path)
+
+
+def render_debug_summary(debug_info: dict, panel_width: int = 820) -> np.ndarray:
+    """Susun lembar visualisasi vertikal seluruh tahapan preprocessing untuk inspeksi mata."""
+    stages = debug_info.get("stages", {})
+    ordered_items = [
+        ("1. Input crop (frontend)", stages.get("input_crop"), False),
+        ("2. Grayscale + normalisasi polaritas", stages.get("grayscale_polarity"), False),
+        ("3. select_text_line (opsional)", stages.get("select_text_line"), False),
+        ("4. Deskew", stages.get("deskew"), False),
+        ("5. crop_to_text (batas tinta + margin)", stages.get("crop_to_text"), False),
+        ("6. Final kanvas model (zoom 4x nearest)", stages.get("final_canvas"), True),
+    ]
+
+    pad = 14
+    max_im_w = panel_width - 2 * pad
+    blocks: list[np.ndarray] = []
+
+    header = np.full((52, panel_width, 3), 245, dtype=np.uint8)
+    hdr_text = (
+        f"line_autocrop={'ON' if debug_info.get('line_autocrop') else 'OFF (manual crop)'}  |  "
+        f"dark_bg={debug_info.get('was_dark_background')}  |  "
+        f"skew={debug_info.get('skew_angle', 0.0):+.1f} deg"
+    )
+    cv2.putText(header, hdr_text, (pad, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (25, 25, 25), 1, cv2.LINE_AA)
+    blocks.append(header)
+
+    for label, stage_im, nearest_zoom in ordered_items:
+        if stage_im is None:
+            row = np.full((38, panel_width, 3), 252, dtype=np.uint8)
+            cv2.putText(
+                row,
+                f"{label}: [dilewati / tidak aktif]",
+                (pad, 24),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.48,
+                (130, 130, 130),
+                1,
+                cv2.LINE_AA,
+            )
+            blocks.append(row)
+            continue
+
+        vis = cv2.cvtColor(stage_im, cv2.COLOR_GRAY2BGR) if stage_im.ndim == 2 else stage_im.copy()
+        sh, sw = vis.shape[:2]
+        if nearest_zoom:
+            scale = min(4.0, max_im_w / max(sw, 1))
+            disp = cv2.resize(
+                vis,
+                (max(1, int(round(sw * scale))), max(1, int(round(sh * scale)))),
+                interpolation=cv2.INTER_NEAREST,
+            )
+        else:
+            scale = min(2.0, max_im_w / max(sw, 1), 150.0 / max(sh, 1))
+            interp = cv2.INTER_NEAREST if scale > 1.0 else cv2.INTER_AREA
+            disp = cv2.resize(
+                vis,
+                (max(1, int(round(sw * scale))), max(1, int(round(sh * scale)))),
+                interpolation=interp,
+            )
+
+        dh, dw = disp.shape[:2]
+        block = np.full((dh + 36, panel_width, 3), 255, dtype=np.uint8)
+        cv2.putText(
+            block,
+            f"{label}  ({sw}x{sh} px)",
+            (pad, 20),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.50,
+            (30, 60, 110),
+            1,
+            cv2.LINE_AA,
+        )
+        y0, x0 = 28, pad
+        block[y0:y0 + dh, x0:x0 + dw] = disp
+        cv2.rectangle(block, (x0 - 1, y0 - 1), (x0 + dw, y0 + dh), (180, 110, 40), 1)
+        blocks.append(block)
+
+    return np.vstack(blocks)
+
+
+def save_debug_stages(
+    debug_info: dict, out_dir: str | os.PathLike, prefix: str = ""
+) -> dict[str, str]:
+    """Simpan seluruh tahapan preprocessing ke `out_dir` dan kembalikan peta path berkas."""
+    target = Path(out_dir)
+    target.mkdir(parents=True, exist_ok=True)
+    pfx = f"{prefix}-" if prefix else ""
+    stages = debug_info.get("stages", {})
+    saved: dict[str, str] = {}
+
+    stage_files = [
+        ("input_crop", f"{pfx}01_input_crop.png"),
+        ("grayscale_polarity", f"{pfx}02_grayscale_polarity.png"),
+        ("select_text_line", f"{pfx}03_select_text_line.png"),
+        ("deskew", f"{pfx}04_deskew.png"),
+        ("crop_to_text", f"{pfx}05_crop_to_text.png"),
+    ]
+    for key, filename in stage_files:
+        im = stages.get(key)
+        if im is not None:
+            saved[key] = _write_png(target / filename, im)
+
+    final_im = stages.get("final_canvas")
+    if final_im is not None:
+        fh, fw = final_im.shape[:2]
+        saved["final_canvas"] = _write_png(target / f"{pfx}06_final_{fh}x{fw}.png", final_im)
+        zoom = cv2.resize(final_im, (fw * 4, fh * 4), interpolation=cv2.INTER_NEAREST)
+        saved["final_canvas_zoom4x"] = _write_png(
+            target / f"{pfx}06_final_{fh}x{fw}_zoom4x.png", zoom
+        )
+
+    summary = render_debug_summary(debug_info)
+    saved["summary_panel"] = _write_png(target / f"{pfx}00_summary_panel.png", summary)
+    return saved
+
+
+def encode_debug_stages_base64(debug_info: dict) -> dict[str, str | None]:
+    """Enkode tahapan preprocessing menjadi data URI PNG (`data:image/png;base64,...`)."""
+    stages = debug_info.get("stages", {})
+    encoded: dict[str, str | None] = {}
+    for key in (
+        "input_crop",
+        "grayscale_polarity",
+        "select_text_line",
+        "deskew",
+        "crop_to_text",
+        "final_canvas",
+    ):
+        im = stages.get(key)
+        if im is None:
+            encoded[key] = None
+        else:
+            b64 = base64.b64encode(_encode_png_bytes(im)).decode("ascii")
+            encoded[key] = f"data:image/png;base64,{b64}"
+
+    final_im = stages.get("final_canvas")
+    if final_im is not None:
+        fh, fw = final_im.shape[:2]
+        zoom = cv2.resize(final_im, (fw * 4, fh * 4), interpolation=cv2.INTER_NEAREST)
+        b64_zoom = base64.b64encode(_encode_png_bytes(zoom)).decode("ascii")
+        encoded["final_canvas_zoom4x"] = f"data:image/png;base64,{b64_zoom}"
+    return encoded
+
+
+def preprocess(
+    img: np.ndarray,
+    h: int = IMG_H,
+    w: int = IMG_W,
+    *,
+    line_autocrop: bool | None = None,
+    return_debug: bool = False,
+    debug_dir: str | os.PathLike | None = None,
+    debug_prefix: str = "",
+):
+    """Foto crop (BGR/gray, uint8) -> (h, w) uint8, teks gelap di latar terang.
+
+    Secara default (`line_autocrop=None` -> `False`), `select_text_line()` dilewati
+    karena input aplikasi web sudah berupa crop satu baris Aksara Sunda.
+    Berikan `line_autocrop=True` (atau env `AKSARA_LINE_AUTOCROP=1`) bila input masih
+    berupa foto multi-baris / plang dwibahasa.
+    """
+    use_autocrop = resolve_line_autocrop(line_autocrop)
+    collect_debug = bool(return_debug or debug_dir is not None)
+
+    g_raw = to_gray(img)
+    was_dark = is_dark_background(g_raw)
+    g = (255 - g_raw) if was_dark else g_raw
+    stage_gray_pol = g.copy() if collect_debug else None
+
+    pre_skew_angle = 0.0
+    stage_select_line = None
+    if use_autocrop:
+        if was_dark:
+            # Plang jalan sering miring; luruskan dulu supaya garis pembatas horizontal sejajar.
+            g, pre_skew_angle = deskew_with_angle(g)
         g = select_text_line(g, was_dark_plate=was_dark)
+        if collect_debug:
+            stage_select_line = g.copy()
+
     g = limit_size(g)
-    g = deskew(g, max_angle=6.0 if was_dark else 10.0, step=0.5)
+    max_skew = (6.0 if was_dark else 10.0) if use_autocrop else 10.0
+    g, skew_angle = deskew_with_angle(g, max_angle=max_skew, step=0.5)
+    stage_deskew = g.copy() if collect_debug else None
+
     g = crop_to_text(g)
+    stage_crop_text = g.copy() if collect_debug else None
+
     g = enhance(g)
-    return fit_to_canvas(g, h=h, w=w)
+    canvas = fit_to_canvas(g, h=h, w=w)
+
+    if not collect_debug:
+        return canvas
+
+    stages: dict[str, np.ndarray | None] = {
+        "input_crop": img.copy(),
+        "grayscale_polarity": stage_gray_pol,
+        "select_text_line": stage_select_line,
+        "deskew": stage_deskew,
+        "crop_to_text": stage_crop_text,
+        "final_canvas": canvas.copy(),
+    }
+    debug_info: dict = {
+        "line_autocrop": use_autocrop,
+        "was_dark_background": bool(was_dark),
+        "pre_skew_angle": round(float(pre_skew_angle), 3) if (use_autocrop and was_dark) else None,
+        "skew_angle": round(float(skew_angle), 3),
+        "input_shape": tuple(int(v) for v in img.shape),
+        "output_shape": tuple(int(v) for v in canvas.shape),
+        "stages": stages,
+        "saved_files": {},
+    }
+    if debug_dir is not None:
+        debug_info["saved_files"] = save_debug_stages(
+            debug_info, debug_dir, prefix=debug_prefix
+        )
+    if return_debug:
+        return canvas, debug_info
+    return canvas

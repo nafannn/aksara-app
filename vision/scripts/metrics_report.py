@@ -15,7 +15,7 @@ import tensorflow as tf
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from aksara import charset  # noqa: E402
 from aksara.model import greedy_decode  # noqa: E402
-from aksara.preprocess import preprocess  # noqa: E402
+from aksara.preprocess import dataset_line_autocrop_default, preprocess  # noqa: E402
 
 
 def read_image(path):
@@ -65,8 +65,16 @@ def main() -> int:
     ap.add_argument("--real_csv", default="data/real/labels.csv")
     ap.add_argument("--per-gaya", action="store_true")
     ap.add_argument("--worst", type=int, default=5)
+    ap.add_argument(
+        "--line-autocrop",
+        dest="line_autocrop",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="jalankan select_text_line() pada foto asli (default: mengikuti AKSARA_DATASET_LINE_AUTOCROP=1)",
+    )
     a = ap.parse_args()
 
+    use_autocrop = dataset_line_autocrop_default() if a.line_autocrop is None else a.line_autocrop
     model = tf.keras.models.load_model(a.model, compile=False)
     _, mh, mw, _ = model.input_shape
     img_h, img_w = int(mh), int(mw)
@@ -79,7 +87,7 @@ def main() -> int:
         if img is None:
             print("lewat (gambar tidak ada):", r["file"])
             continue
-        imgs.append(preprocess(img, h=img_h, w=img_w))
+        imgs.append(preprocess(img, h=img_h, w=img_w, line_autocrop=use_autocrop))
         refs.append(charset.normalize_aksara(r["label"]))
         gayas.append(r.get("gaya", "-"))
 

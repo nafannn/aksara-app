@@ -15,7 +15,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from aksara import charset  # noqa: E402
 from aksara.model import greedy_decode  # noqa: E402
-from aksara.preprocess import preprocess  # noqa: E402
+from aksara.preprocess import dataset_line_autocrop_default, preprocess  # noqa: E402
 
 
 def read_image(path):
@@ -54,7 +54,16 @@ def main() -> int:
     ap.add_argument("--synth", default=None, help="split sintetis: val atau test")
     ap.add_argument("--data", default="data")
     ap.add_argument("--real_csv", action="append", default=[])
+    ap.add_argument(
+        "--line-autocrop",
+        dest="line_autocrop",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="jalankan select_text_line() pada foto asli (default: mengikuti AKSARA_DATASET_LINE_AUTOCROP=1)",
+    )
     args = ap.parse_args()
+
+    use_autocrop = dataset_line_autocrop_default() if args.line_autocrop is None else args.line_autocrop
 
     import tensorflow as tf
 
@@ -93,7 +102,9 @@ def main() -> int:
         for rcsv, name, ims, Y in real_sets:
             key = (rcsv, img_h, img_w)
             if key not in prep_cache:
-                prep_cache[key] = np.stack([preprocess(im, h=img_h, w=img_w) for im in ims])
+                prep_cache[key] = np.stack(
+                    [preprocess(im, h=img_h, w=img_w, line_autocrop=use_autocrop) for im in ims]
+                )
             hyp, _ = predict(model, prep_cache[key])
             print(f"{os.path.basename(path):28s} {name:20s} {len(Y):4d} {charset.cer(Y, hyp):7.4f} {charset.word_accuracy(Y, hyp):7.4f}")
     return 0
