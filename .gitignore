@@ -29,3 +29,4 @@ docs/laporan/
 # Log demo lokal & paket upload Google Colab
 .tmp/
 aksara_colab/
+backend/audio/*.jsonl
