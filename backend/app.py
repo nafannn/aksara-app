@@ -379,6 +379,13 @@ def create_app(test_config: dict | None = None) -> Flask:
                 # Simpan nama berkas hanya pada kecocokan persis agar tidak salah mengaitkan audio kata mirip.
                 if audio_file and exact_word and exact_word.get("aksara") == aksara:
                     remember_audio(connection, aksara, audio_file)
+            if not audio_file and exact_word and exact_word.get("latin"):
+                # TTS gagal/mati: pakai audio kata kamusnya (mis. "aceh" untuk bacaan
+                # "jalan aceh") daripada tidak ada audio sama sekali.
+                audio_file = cached_audio(
+                    cache_filename(exact_word["latin"], app.config["APIPEDIA_VOICE"]),
+                    app.config["AUDIO_DIR"],
+                )
         finally:
             connection.close()
         audio_url = f"/audio/{audio_file}" if audio_file else None

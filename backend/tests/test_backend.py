@@ -520,3 +520,33 @@ def test_audio_is_served_with_long_cache_header(tmp_path):
 def test_healthz_reports_model_readiness(tmp_path, monkeypatch):
     monkeypatch.setenv("AKSARA_MOCK", "1")
     assert make_client(tmp_path).get("/healthz").json["model_ready"] is True
+
+
+def test_tts_falls_back_to_second_apipedia_server(tmp_path, monkeypatch):
+    import audio_service
+
+    calls = []
+
+    def fake_request(payload, api_key, server, timeout):
+        calls.append(server)
+        return None if server == "1" else b"ID3-audio"
+
+    monkeypatch.delenv("APIPEDIA_SERVERS", raising=False)
+    monkeypatch.setattr(audio_service, "_request_tts", fake_request)
+    filename = audio_service.synthesize_audio("jalan aceh", tmp_path, "key")
+    assert calls == ["1", "2"]
+    assert filename and (tmp_path / filename).read_bytes() == b"ID3-audio"
+
+
+def test_falls_back_to_dictionary_word_audio_when_tts_fails(tmp_path, monkeypatch):
+    import aksara.recognize as recognizer
+    from audio_service import cache_filename
+
+    monkeypatch.setattr(
+        recognizer, "recognize", lambda image, **_: {"aksara": "ᮏᮜᮔ᮪ ᮃᮎᮨᮂ", "confidence": 0.9}
+    )
+    (tmp_path / cache_filename("aceh")).write_bytes(b"ID3")
+    client = make_client(tmp_path, seed=[("ᮃᮎᮨᮂ", "aceh", "Nama jalan", None)])
+    body = post_image(client).json
+    assert body["latin"] == "jalan aceh"
+    assert body["audio_url"] == f"/audio/{cache_filename('aceh')}"

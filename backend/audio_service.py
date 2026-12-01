@@ -24,6 +24,40 @@ def cache_filename(
     return f"tts_{key}.mp3"
 
 
+def tts_servers() -> list[str]:
+    """Urutan server APIPedia yang dicoba (env ``APIPEDIA_SERVERS``, default "1,2").
+
+    APIPedia punya dua server TTS; bila server pertama sedang gangguan (mis. HTTP 503),
+    server berikutnya dicoba agar audio tetap tersedia.
+    """
+    raw = os.getenv("APIPEDIA_SERVERS", "1,2")
+    servers = [part.strip() for part in raw.split(",") if part.strip() in {"1", "2"}]
+    return servers or ["1"]
+
+
+def _request_tts(payload: bytes, api_key: str, server: str, timeout: float) -> bytes | None:
+    request = Request(
+        f"{APIPEDIA_TTS_URL}?output=audio&server={server}",
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Accept": "audio/mpeg",
+            "User-Agent": "AKSARA-backend/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            content_type = response.headers.get_content_type()
+            audio = response.read()
+    except (HTTPError, URLError, TimeoutError, OSError):
+        return None
+    if content_type == "application/json" or not audio:
+        return None
+    return audio
+
+
 def synthesize_audio(
     text: str,
     audio_dir: str | Path,
@@ -48,25 +82,12 @@ def synthesize_audio(
         return filename
 
     payload = json.dumps({"text": normalized, "voice": voice, "bitrate": 96}).encode("utf-8")
-    request = Request(
-        f"{APIPEDIA_TTS_URL}?output=audio&server=1",
-        data=payload,
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-            "Accept": "audio/mpeg",
-            "User-Agent": "AKSARA-backend/1.0",
-        },
-        method="POST",
-    )
-    try:
-        with urlopen(request, timeout=timeout) as response:
-            content_type = response.headers.get_content_type()
-            audio = response.read()
-    except (HTTPError, URLError, TimeoutError, OSError):
-        return None
-
-    if content_type == "application/json" or not audio:
+    audio = None
+    for server in tts_servers():
+        audio = _request_tts(payload, api_key, server, timeout)
+        if audio:
+            break
+    if not audio:
         return None
 
     # Gunakan berkas sementara unik per proses & thread supaya beberapa worker thread
