@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import threading
+import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -22,6 +23,21 @@ def cache_filename(
     """Nama berkas deterministik untuk satu teks + voice (dipakai cache & audio bawaan)."""
     key = hashlib.sha256(f"{voice}\0{text.strip()}".encode("utf-8")).hexdigest()[:20]
     return f"tts_{key}.mp3"
+
+
+MAX_TTS_ATTEMPTS = 4
+
+
+def tts_budget(timeout: float) -> float:
+    """Total waktu maksimum untuk semua percobaan TTS (env ``AKSARA_TTS_BUDGET``, detik).
+
+    Default dua kali batas per percobaan: cukup untuk ~2-3 percobaan saat APIPedia
+    sedang memutus koneksi (~3,5 detik per kegagalan) tanpa membuat scan terlalu lama.
+    """
+    try:
+        return max(float(os.getenv("AKSARA_TTS_BUDGET", "")), 0.0)
+    except ValueError:
+        return 2 * timeout
 
 
 def tts_servers() -> list[str]:
@@ -82,9 +98,20 @@ def synthesize_audio(
         return filename
 
     payload = json.dumps({"text": normalized, "voice": voice, "bitrate": 96}).encode("utf-8")
+    # APIPedia kadang memutus koneksi (HTTP 503 "connection ... closed before audio was
+    # received") secara acak: teks yang sama bisa gagal lalu berhasil beberapa detik
+    # kemudian. Karena itu server dicoba bergantian beberapa kali selama anggaran waktu
+    # total masih tersisa.
+    budget = tts_budget(timeout)
+    deadline = time.monotonic() + budget
+    servers = tts_servers()
     audio = None
-    for server in tts_servers():
-        audio = _request_tts(payload, api_key, server, timeout)
+    for attempt in range(MAX_TTS_ATTEMPTS):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.5:
+            break
+        server = servers[attempt % len(servers)]
+        audio = _request_tts(payload, api_key, server, min(timeout, remaining))
         if audio:
             break
     if not audio:

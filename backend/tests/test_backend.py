@@ -550,3 +550,29 @@ def test_falls_back_to_dictionary_word_audio_when_tts_fails(tmp_path, monkeypatc
     body = post_image(client).json
     assert body["latin"] == "jalan aceh"
     assert body["audio_url"] == f"/audio/{cache_filename('aceh')}"
+
+
+def test_tts_retries_flaky_servers_within_budget(tmp_path, monkeypatch):
+    import audio_service
+
+    calls = []
+
+    def flaky(payload, api_key, server, timeout):
+        calls.append(server)
+        return b"ID3" if len(calls) == 3 else None  # gagal, gagal, lalu berhasil
+
+    monkeypatch.delenv("APIPEDIA_SERVERS", raising=False)
+    monkeypatch.delenv("AKSARA_TTS_BUDGET", raising=False)
+    monkeypatch.setattr(audio_service, "_request_tts", flaky)
+    assert audio_service.synthesize_audio("wangsareja", tmp_path, "key", timeout=5)
+    assert calls == ["1", "2", "1"]
+
+    calls.clear()
+    monkeypatch.setattr(audio_service, "_request_tts", lambda *a: calls.append(a[2]))
+    assert audio_service.synthesize_audio("lain", tmp_path, "key") is None
+    assert len(calls) == audio_service.MAX_TTS_ATTEMPTS
+
+    calls.clear()
+    monkeypatch.setenv("AKSARA_TTS_BUDGET", "0")
+    assert audio_service.synthesize_audio("nol", tmp_path, "key") is None
+    assert calls == [], "anggaran 0 = tidak ada percobaan"
