@@ -2,29 +2,46 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 import shutil
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 from flask import Flask, jsonify, request, send_from_directory
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 try:  # Supports both ``python -m backend.app`` and local test execution.
     from .audio_service import cache_filename, synthesize_audio
     from .db import connect, find_word, remember_audio
     from .google_translate import translate_sundanese_to_indonesian
+    from .rate_limit import RateLimiter
     from .translator import transliterate
 except ImportError:  # pragma: no cover - exercised by the local runner
     from audio_service import cache_filename, synthesize_audio
     from db import connect, find_word, remember_audio
     from google_translate import translate_sundanese_to_indonesian
+    from rate_limit import RateLimiter
     from translator import transliterate
 
 
 DEFAULT_MAX_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_PIXELS = 25_000_000
 MAX_OCR_SIDE = 2400
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
+AUDIO_CACHE_SECONDS = 30 * 24 * 3600  # nama berkas audio = hash teks + voice, jadi isinya tidak berubah
+
+# Terjemahan dan TTS adalah panggilan jaringan yang saling bebas; dijalankan paralel
+# supaya waktu tunggu terburuk = max(timeout), bukan jumlah keduanya.
+_NETWORK_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="aksara-net")
+
+# Koreksi berbasis kamus: jumlah kandidat beam search dan selisih log-probabilitas
+# maksimum terhadap kandidat teratas agar alternatif masih dianggap masuk akal.
+# Uji sintetis 780 render kata kamus: akurasi 95,8% -> 97,8%, tanpa bacaan benar yang rusak.
+LEXICON_CANDIDATES = 8
+LEXICON_MAX_LOGPROB_GAP = 6.0
 SEED_AUDIO_DIR = Path(__file__).resolve().parent / "audio_seed"
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 
@@ -87,6 +104,31 @@ def resolve_meaning(
     return (translated, "terjemahan", None) if translated else (None, None, None)
 
 
+def lexicon_correction(
+    connection,
+    candidates: list[dict] | None,
+    max_gap: float = LEXICON_MAX_LOGPROB_GAP,
+) -> tuple[str, dict] | None:
+    """Pilih kandidat beam search yang hampir sama mungkinnya dan cocok PERSIS dengan kamus.
+
+    Hanya kecocokan persis yang dipakai; kemiripan (fuzzy) tetap ditangani ``find_word``
+    pada bacaan asli supaya tebakan tidak tampil sebagai bacaan pasti.
+    """
+    if not candidates:
+        return None
+    top = float(candidates[0].get("log_prob", 0.0))
+    for candidate in candidates:
+        text = candidate.get("text", "")
+        if top - float(candidate.get("log_prob", 0.0)) > max_gap:
+            break
+        if not text.strip():
+            continue
+        word = find_word(connection, text, transliterate(text).latin)
+        if word and word.get("match") == "exact":
+            return text, word
+    return None
+
+
 def cached_audio(filename: str | None, audio_dir: str) -> str | None:
     """Nama berkas audio yang benar-benar ada di disk (tautan mati => None)."""
     if not filename:
@@ -116,6 +158,32 @@ def install_seed_audio(target: Path, source: Path = SEED_AUDIO_DIR) -> int:
         except OSError:
             continue
     return copied
+
+
+def _future_result(future, default, app: Flask):
+    """Hasil panggilan jaringan di thread pool; galat tak terduga tidak menggagalkan respons."""
+    try:
+        return future.result()
+    except Exception:
+        app.logger.exception("network helper failed")
+        return default
+
+
+def _model_ready() -> bool:
+    try:
+        from aksara.recognize import is_ready
+    except Exception:
+        return False
+    return is_ready()
+
+
+def _warmup_model(app: Flask) -> None:
+    try:
+        from aksara.recognize import warmup
+        warmup()
+        app.logger.info("model siap")
+    except Exception:
+        app.logger.exception("warmup model gagal; model akan dimuat saat permintaan pertama")
 
 
 def load_env_file(path: Path) -> None:
@@ -148,9 +216,24 @@ def create_app(test_config: dict | None = None) -> Flask:
         SERVE_FRONTEND=os.getenv("AKSARA_SERVE_FRONTEND", "") == "1",
         FRONTEND_DIR=os.getenv("AKSARA_FRONTEND_DIR", str(FRONTEND_DIST)),
         ALLOW_API_DEBUG=os.getenv("AKSARA_ALLOW_API_DEBUG", "") == "1",
+        # Batas /api/recognize per IP per menit (0 = nonaktif).
+        RATE_LIMIT_PER_MINUTE=int(os.getenv("AKSARA_RATE_LIMIT_PER_MINUTE", "30")),
+        # Jumlah reverse proxy tepercaya di depan app (Render/Railway/cloudflared = 1).
+        # Dipakai untuk membaca IP klien asli dari X-Forwarded-For.
+        PROXY_HOPS=int(os.getenv("AKSARA_PROXY_HOPS", "0")),
+        PRELOAD_MODEL=os.getenv("AKSARA_PRELOAD_MODEL", "") == "1",
     )
     if test_config:
         app.config.update(test_config)
+
+    if app.config["PROXY_HOPS"] > 0:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=app.config["PROXY_HOPS"])
+    limiter = RateLimiter(app.config["RATE_LIMIT_PER_MINUTE"], window_seconds=60.0)
+
+    if app.config["PRELOAD_MODEL"]:
+        # Di latar belakang supaya health check tetap cepat; permintaan yang datang
+        # selama pemuatan menunggu kunci di `aksara.recognize._load`.
+        threading.Thread(target=_warmup_model, args=(app,), name="aksara-warmup", daemon=True).start()
 
     @app.after_request
     def add_cors_headers(response):
@@ -174,15 +257,28 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.get("/healthz")
     def healthz():
         """Untuk health check host (Render/Cloud Run) dan verifikasi setelah deploy."""
-        return jsonify(status="ok", model=os.path.basename(os.environ.get("AKSARA_MODEL", "aksara_crnn.keras")))
+        return jsonify(
+            status="ok",
+            model=os.path.basename(os.environ.get("AKSARA_MODEL", "aksara_crnn.keras")),
+            model_ready=_model_ready(),
+        )
 
     @app.post("/api/recognize")
     def recognize_endpoint():
+        allowed, retry_after = limiter.hit(request.remote_addr or "unknown")
+        if not allowed:
+            response = jsonify(
+                success=False, message="Terlalu banyak permintaan. Coba lagi sebentar lagi."
+            )
+            response.status_code = 429
+            response.headers["Retry-After"] = str(retry_after)
+            return response
+
         uploaded = request.files.get("image")
         if uploaded is None or not uploaded.filename:
             return jsonify(success=False, message="Field image wajib diisi"), 400
-        if uploaded.mimetype not in {"image/jpeg", "image/png"}:
-            return jsonify(success=False, message="Tipe gambar harus JPEG atau PNG"), 415
+        if uploaded.mimetype not in ALLOWED_IMAGE_TYPES:
+            return jsonify(success=False, message="Tipe gambar harus JPEG, PNG, atau WebP"), 415
 
         data = uploaded.read()
         try:
@@ -210,13 +306,14 @@ def create_app(test_config: dict | None = None) -> Flask:
         )
         try:
             from aksara.recognize import recognize
-            result = recognize(image, debug=True) if want_debug else recognize(image)
+            result = recognize(image, debug=want_debug, candidates=LEXICON_CANDIDATES)
         except Exception:
             app.logger.exception("recognition failed")
             return jsonify(success=False, message="Gagal memproses gambar"), 500
 
         aksara = result.get("aksara", "")
         confidence = float(result.get("confidence", 0.0))
+        min_char_confidence = float(result.get("min_char_confidence", confidence))
         debug_payload = {"debug": result["debug"]} if (want_debug and "debug" in result) else {}
         if not aksara.strip():
             return jsonify(
@@ -229,21 +326,20 @@ def create_app(test_config: dict | None = None) -> Flask:
                 audio_url=None,
                 character_details=[],
                 confidence=confidence,
+                min_char_confidence=min_char_confidence,
                 **debug_payload,
             )
 
+        ocr_aksara = aksara
         translated = transliterate(aksara)
         connection = connect(app.config["DATABASE"])
         try:
             word = find_word(connection, aksara, translated.latin)
-            meaning, meaning_source, matched_latin = resolve_meaning(
-                word,
-                translated.latin,
-                len(translated.chars) <= 1,
-                app.config["GOOGLE_TRANSLATE_API_KEY"],
-                app.config["GOOGLE_TRANSLATE_SCRIPT_URL"],
-                translate_timeout=app.config["TRANSLATE_TIMEOUT"],
-            )
+            if not (word and word.get("match") == "exact"):
+                corrected = lexicon_correction(connection, result.get("candidates"))
+                if corrected:
+                    aksara, word = corrected
+                    translated = transliterate(aksara)
             exact_word = word if (word and word.get("match") == "exact") else None
             audio_file = cached_audio(
                 exact_word.get("audio_file") if exact_word else None, app.config["AUDIO_DIR"]
@@ -254,14 +350,32 @@ def create_app(test_config: dict | None = None) -> Flask:
                     cache_filename(translated.latin, app.config["APIPEDIA_VOICE"]),
                     app.config["AUDIO_DIR"],
                 )
+            # Terjemahan (bila kata tak ada di kamus) dan TTS (bila audio belum ada)
+            # berjalan bersamaan di thread pool.
+            meaning_future = _NETWORK_POOL.submit(
+                resolve_meaning,
+                word,
+                translated.latin,
+                len(translated.chars) <= 1,
+                app.config["GOOGLE_TRANSLATE_API_KEY"],
+                app.config["GOOGLE_TRANSLATE_SCRIPT_URL"],
+                translate_timeout=app.config["TRANSLATE_TIMEOUT"],
+            )
+            audio_future = None
             if not audio_file:
-                audio_file = synthesize_audio(
+                audio_future = _NETWORK_POOL.submit(
+                    synthesize_audio,
                     translated.latin,
                     app.config["AUDIO_DIR"],
                     app.config["APIPEDIA_API_KEY"],
                     app.config["APIPEDIA_VOICE"],
                     timeout=app.config["TTS_TIMEOUT"],
                 )
+            meaning, meaning_source, matched_latin = _future_result(
+                meaning_future, (None, None, None), app
+            )
+            if audio_future is not None:
+                audio_file = _future_result(audio_future, None, app)
                 # Simpan nama berkas hanya pada kecocokan persis agar tidak salah mengaitkan audio kata mirip.
                 if audio_file and exact_word and exact_word.get("aksara") == aksara:
                     remember_audio(connection, aksara, audio_file)
@@ -278,12 +392,15 @@ def create_app(test_config: dict | None = None) -> Flask:
             audio_url=audio_url,
             character_details=character_details(translated.chars),
             confidence=confidence,
+            min_char_confidence=min_char_confidence,
+            ocr_aksara=ocr_aksara,
+            corrected_by_lexicon=aksara != ocr_aksara,
             **debug_payload,
         )
 
     @app.get("/audio/<path:filename>")
     def audio(filename: str):
-        return send_from_directory(app.config["AUDIO_DIR"], filename)
+        return send_from_directory(app.config["AUDIO_DIR"], filename, max_age=AUDIO_CACHE_SECONDS)
 
     if app.config["SERVE_FRONTEND"]:
         frontend_dir = Path(app.config["FRONTEND_DIR"]).resolve()

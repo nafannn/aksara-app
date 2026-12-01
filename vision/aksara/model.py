@@ -67,11 +67,14 @@ def ctc_loss(labels, label_len, logits):
     return tf.where(tf.math.is_finite(loss), loss, tf.zeros_like(loss))
 
 
-def greedy_decode(logits: np.ndarray):
-    """logits (B,T,C) -> list[(teks, confidence)].
+def greedy_decode_details(logits: np.ndarray) -> list[dict]:
+    """logits (B,T,C) -> list[{"text", "confidence", "min_char_confidence"}].
 
-    Confidence dihitung sebagai rata-rata geometrik probabilitas puncak tiap run token
-    non-blank yang diemit CTC.
+    - ``confidence``: rata-rata geometrik probabilitas puncak tiap run token non-blank.
+      Nilainya cenderung tinggi (~0,9) bahkan pada bacaan salah, karena satu karakter
+      ragu "tenggelam" di antara banyak karakter yakin.
+    - ``min_char_confidence``: probabilitas karakter paling ragu. Pada uji sintetis metrik
+      ini jauh lebih peka terhadap bacaan salah sehingga cocok untuk ambang peringatan.
     """
     probs = tf.nn.softmax(logits, axis=-1).numpy()
     ids = probs.argmax(-1)
@@ -87,5 +90,40 @@ def greedy_decode(logits: np.ndarray):
                     confs[-1] = max(confs[-1], float(p[t, k]))
             prev = k
         conf = float(np.exp(np.mean(np.log(np.clip(confs, 1e-8, 1.0))))) if confs else 0.0
-        out.append((decode_ids(chars), conf))
+        out.append({
+            "text": decode_ids(chars),
+            "confidence": conf,
+            "min_char_confidence": float(min(confs)) if confs else 0.0,
+        })
+    return out
+
+
+def greedy_decode(logits: np.ndarray):
+    """logits (B,T,C) -> list[(teks, confidence)] (lihat ``greedy_decode_details``)."""
+    return [(d["text"], d["confidence"]) for d in greedy_decode_details(logits)]
+
+
+def beam_candidates(logits: np.ndarray, top_paths: int = 8, beam_width: int = 24) -> list[dict]:
+    """Bacaan alternatif untuk SATU citra (logits (1,T,C)) via CTC beam search.
+
+    Kembalikan list ``{"text", "log_prob"}`` terurut dari yang paling mungkin. Dipakai
+    backend untuk koreksi berbasis kamus: bila bacaan teratas tidak ada di kamus tetapi
+    alternatif yang hampir sama mungkinnya ada, alternatif itu yang dipilih.
+    """
+    # Decoder beam TensorFlow menganggap kelas TERAKHIR sebagai blank, sedangkan model
+    # memakai indeks 0; geser kelas supaya blank berada di akhir.
+    shifted = np.concatenate([logits[..., 1:], logits[..., :1]], axis=-1)
+    time_major = np.transpose(shifted, (1, 0, 2)).astype(np.float32)
+    seq_len = np.full([time_major.shape[1]], time_major.shape[0], dtype=np.int32)
+    decoded, log_probs = tf.nn.ctc_beam_search_decoder(
+        time_major, seq_len, beam_width=beam_width, top_paths=top_paths
+    )
+    out, seen = [], set()
+    for rank, sparse in enumerate(decoded):
+        ids = tf.sparse.to_dense(sparse).numpy()
+        text = decode_ids([int(i) + 1 for i in ids[0]]) if ids.size else ""
+        if text in seen:
+            continue
+        seen.add(text)
+        out.append({"text": text, "log_prob": float(log_probs[0, rank])})
     return out

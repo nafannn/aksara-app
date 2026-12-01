@@ -115,7 +115,7 @@ def test_mock_recognition_follows_frontend_schema(tmp_path, monkeypatch):
 def test_unrecognized_returns_200_with_success_false(tmp_path, monkeypatch):
     import aksara.recognize as recognizer
 
-    monkeypatch.setattr(recognizer, "recognize", lambda image: {"aksara": "", "confidence": 0.0})
+    monkeypatch.setattr(recognizer, "recognize", lambda image, **_: {"aksara": "", "confidence": 0.0})
     response = post_image(make_client(tmp_path))
     assert response.status_code == 200
     assert response.json["success"] is False
@@ -129,7 +129,7 @@ BRAGA = ("ᮘᮢᮌ", "braga", "Nama kawasan di Bandung", None)
 def test_exact_kamus_match_is_labelled_kamus(tmp_path, monkeypatch):
     import aksara.recognize as recognizer
 
-    monkeypatch.setattr(recognizer, "recognize", lambda image: {"aksara": "ᮘᮢᮌ", "confidence": 0.9})
+    monkeypatch.setattr(recognizer, "recognize", lambda image, **_: {"aksara": "ᮘᮢᮌ", "confidence": 0.9})
     body = post_image(make_client(tmp_path, seed=[BRAGA])).json
     assert body["meaning"] == "Nama kawasan di Bandung"
     assert body["meaning_source"] == "kamus"
@@ -140,7 +140,7 @@ def test_fuzzy_match_is_labelled_mirip_and_names_the_candidate(tmp_path, monkeyp
     import aksara.recognize as recognizer
 
     # "brag" (bra + pamaéh) bukan kata di kamus, tapi mirip "braga".
-    monkeypatch.setattr(recognizer, "recognize", lambda image: {"aksara": "ᮘᮢᮌ᮪", "confidence": 0.9})
+    monkeypatch.setattr(recognizer, "recognize", lambda image, **_: {"aksara": "ᮘᮢᮌ᮪", "confidence": 0.9})
     body = post_image(make_client(tmp_path, seed=[BRAGA])).json
     assert body["latin"] == "brag"
     assert body["meaning"] == "Nama kawasan di Bandung"
@@ -152,7 +152,7 @@ def test_short_single_cluster_shows_reading_not_a_dictionary_meaning(tmp_path, m
     import aksara.recognize as recognizer
 
     # "bra" hanya 3 huruf, tidak boleh dipaksa mirip nama jalan mana pun.
-    monkeypatch.setattr(recognizer, "recognize", lambda image: {"aksara": "ᮘᮢ", "confidence": 0.9})
+    monkeypatch.setattr(recognizer, "recognize", lambda image, **_: {"aksara": "ᮘᮢ", "confidence": 0.9})
     body = post_image(make_client(tmp_path, seed=[BRAGA])).json
     assert body["meaning"] == "bra"
     assert body["meaning_source"] == "bacaan"
@@ -163,7 +163,7 @@ def test_bundled_audio_rescues_a_stale_cache_reference(tmp_path, monkeypatch):
     import aksara.recognize as recognizer
     from audio_service import cache_filename
 
-    monkeypatch.setattr(recognizer, "recognize", lambda image: {"aksara": "ᮘᮢᮌ", "confidence": 0.9})
+    monkeypatch.setattr(recognizer, "recognize", lambda image, **_: {"aksara": "ᮘᮢᮌ", "confidence": 0.9})
     stale = ("ᮘᮢᮌ", "braga", "Nama kawasan di Bandung", "tts_hilang.mp3")
     client = make_client(tmp_path, seed=[stale])
     body = post_image(client).json
@@ -177,7 +177,7 @@ def test_audio_url_is_null_when_no_audio_can_be_produced(tmp_path, monkeypatch):
     import aksara.recognize as recognizer
 
     # Tidak ada kunci APIPedia dan kata ini tidak punya audio bawaan.
-    monkeypatch.setattr(recognizer, "recognize", lambda image: {"aksara": "ᮞᮥᮛᮒ᮪", "confidence": 0.9})
+    monkeypatch.setattr(recognizer, "recognize", lambda image, **_: {"aksara": "ᮞᮥᮛᮒ᮪", "confidence": 0.9})
     body = post_image(make_client(tmp_path, seed=[BRAGA])).json
     assert body["success"] is True
     assert body["audio_url"] is None
@@ -242,7 +242,7 @@ def test_street_prefix_lookup_matches_kamus_and_fuzzy_typos(tmp_path):
 def test_fuzzy_match_does_not_play_audio_of_different_dictionary_word(tmp_path, monkeypatch):
     import aksara.recognize as recognizer
 
-    monkeypatch.setattr(recognizer, "recognize", lambda image: {"aksara": "ᮘᮢᮌ᮪", "confidence": 0.9})
+    monkeypatch.setattr(recognizer, "recognize", lambda image, **_: {"aksara": "ᮘᮢᮌ᮪", "confidence": 0.9})
     braga_audio = "tts_braga_custom.mp3"
     (tmp_path / braga_audio).write_bytes(b"ID3")
     client = make_client(tmp_path, seed=[("ᮘᮢᮌ", "braga", "Nama kawasan di Bandung", braga_audio)])
@@ -346,3 +346,177 @@ def test_debug_options_stay_opt_in_and_preserve_normal_api_response(tmp_path, mo
     assert dbg["output_shape"] == [48, 256]
     assert dbg["stages"]["select_text_line"] is None
     assert dbg["stages"]["final_canvas"].startswith("data:image/png;base64,")
+
+
+def test_transliterate_never_leaks_raw_sundanese_into_latin():
+    """Teks Latin diteruskan ke kamus, penerjemah, dan TTS; glyph mentah tidak boleh lolos."""
+    from translator import ORPHAN_CATEGORY, transliterate
+
+    every_glyph = "".join(chr(cp) for cp in range(0x1B80, 0x1BC0) if chr(cp).isprintable())
+    for text in (every_glyph, "ᮘᮨᮅ ᮂ", "ᮤᮘᮢᮌ", "ᮈᮅ᮹ᮁ"):
+        latin = transliterate(text).latin
+        assert not any(0x1B80 <= ord(ch) <= 0x1BBF for ch in latin), (text, latin)
+
+    orphan = transliterate("ᮤᮘᮢᮌ")
+    assert orphan.latin == "ibraga"
+    assert orphan.chars[0]["category"] == ORPHAN_CATEGORY
+
+    assert transliterate("ᮻᮞᮤ").latin == "reusi"
+    assert transliterate("ᮞᮤᮾ").latin == "sik"
+    assert transliterate("ᮞᮬ").latin == "sma"
+    assert transliterate("ᮞ᮫ᮒ").latin == "sta"
+
+
+def test_lookup_ignores_missing_spaces_from_ocr(tmp_path):
+    from db import connect, find_word
+
+    connection = connect(str(tmp_path / "vocab.db"))
+    try:
+        connection.executemany(
+            "INSERT INTO vocabulary (aksara, latin, meaning) VALUES (?, ?, ?)",
+            [("ᮘᮢᮌ", "braga", "Jalan Braga"), ("ᮓᮦᮝᮤ ᮞᮁᮒᮤᮊ", "dewi sartika", "Pahlawan")],
+        )
+        connection.commit()
+        for query, expected in (
+            ("jalanbraga", "braga"),
+            ("jlbraga", "braga"),
+            ("dewisartika", "dewi sartika"),
+            ("jalandewisartika", "dewi sartika"),
+        ):
+            word = find_word(connection, "", query)
+            assert word is not None and word["latin"] == expected, query
+            assert word["match"] == "exact", query
+        # Awalan hanya dikupas bila sisanya cocok persis; teks lain tetap tidak dianggap kata kamus.
+        assert find_word(connection, "", "jalanxyz") is None
+    finally:
+        connection.close()
+
+
+def test_rate_limiter_sliding_window():
+    from rate_limit import RateLimiter
+
+    now = [0.0]
+    limiter = RateLimiter(2, window_seconds=60.0, clock=lambda: now[0])
+    assert limiter.hit("a") == (True, 0)
+    assert limiter.hit("a") == (True, 0)
+    allowed, retry = limiter.hit("a")
+    assert not allowed and 1 <= retry <= 60
+    assert limiter.hit("b")[0], "klien lain punya kuota sendiri"
+    now[0] = 61.0
+    assert limiter.hit("a")[0], "kuota pulih setelah jendela lewat"
+    assert RateLimiter(0).hit("x") == (True, 0), "limit 0 = nonaktif"
+
+
+def test_recognize_endpoint_returns_429_when_rate_limited(tmp_path, monkeypatch):
+    monkeypatch.setenv("AKSARA_MOCK", "1")
+    client = make_client(tmp_path, RATE_LIMIT_PER_MINUTE=2)
+    assert post_image(client).status_code == 200
+    assert post_image(client).status_code == 200
+    blocked = post_image(client)
+    assert blocked.status_code == 429
+    assert blocked.json["success"] is False
+    assert int(blocked.headers["Retry-After"]) >= 1
+
+
+def test_webp_upload_is_accepted(tmp_path, monkeypatch):
+    import cv2
+    import numpy as np
+
+    monkeypatch.setenv("AKSARA_MOCK", "1")
+    ok, buf = cv2.imencode(".webp", np.full((40, 120, 3), 255, dtype=np.uint8))
+    assert ok
+    response = post_image(make_client(tmp_path), data=buf.tobytes(), name="a.webp", mimetype="image/webp")
+    assert response.status_code == 200
+
+
+def test_response_includes_min_char_confidence(tmp_path, monkeypatch):
+    import aksara.recognize as recognizer
+
+    monkeypatch.setattr(
+        recognizer, "recognize",
+        lambda image, **_: {"aksara": "ᮘᮢᮌ", "confidence": 0.95, "min_char_confidence": 0.41},
+    )
+    body = post_image(make_client(tmp_path)).json
+    assert body["confidence"] == 0.95
+    assert body["min_char_confidence"] == 0.41
+    assert body["corrected_by_lexicon"] is False
+    assert body["ocr_aksara"] == "ᮘᮢᮌ"
+
+
+def test_lexicon_correction_prefers_close_dictionary_candidate(tmp_path, monkeypatch):
+    import aksara.recognize as recognizer
+
+    # Bacaan teratas "ᮘᮢᮌ᮪" (bukan kata kamus); alternatif kedua "ᮘᮢᮌ" ada di kamus.
+    monkeypatch.setattr(
+        recognizer, "recognize",
+        lambda image, **_: {
+            "aksara": "ᮘᮢᮌ᮪",
+            "confidence": 0.9,
+            "candidates": [
+                {"text": "ᮘᮢᮌ᮪", "log_prob": -1.0},
+                {"text": "ᮘᮢᮌ", "log_prob": -2.5},
+            ],
+        },
+    )
+    client = make_client(tmp_path, seed=[("ᮘᮢᮌ", "braga", "Nama jalan di Bandung", None)])
+    body = post_image(client).json
+    assert body["aksara"] == "ᮘᮢᮌ"
+    assert body["latin"] == "braga"
+    assert body["meaning_source"] == "kamus"
+    assert body["corrected_by_lexicon"] is True
+    assert body["ocr_aksara"] == "ᮘᮢᮌ᮪"
+
+
+def test_lexicon_correction_ignores_unlikely_candidates(tmp_path):
+    from app import lexicon_correction
+    from db import connect
+
+    connection = connect(str(tmp_path / "vocab.db"))
+    try:
+        connection.execute(
+            "INSERT INTO vocabulary (aksara, latin, meaning) VALUES ('ᮘᮢᮌ', 'braga', 'x')"
+        )
+        far = [{"text": "ᮊᮥᮏᮀ", "log_prob": -0.5}, {"text": "ᮘᮢᮌ", "log_prob": -20.0}]
+        assert lexicon_correction(connection, far) is None
+        assert lexicon_correction(connection, []) is None
+        near = [{"text": "ᮊᮥᮏᮀ", "log_prob": -0.5}, {"text": "ᮘᮢᮌ", "log_prob": -3.0}]
+        assert lexicon_correction(connection, near)[0] == "ᮘᮢᮌ"
+    finally:
+        connection.close()
+
+
+def test_translation_and_tts_run_in_parallel(tmp_path, monkeypatch):
+    import time
+    import app as app_module
+    import aksara.recognize as recognizer
+
+    monkeypatch.setattr(recognizer, "recognize", lambda image, **_: {"aksara": "ᮞᮥᮛᮒ᮪", "confidence": 0.9})
+
+    def slow_translate(*_args, **_kwargs):
+        time.sleep(0.4)
+        return "surat"
+
+    def slow_tts(*_args, **_kwargs):
+        time.sleep(0.4)
+        return None
+
+    monkeypatch.setattr(app_module, "translate_sundanese_to_indonesian", slow_translate)
+    monkeypatch.setattr(app_module, "synthesize_audio", slow_tts)
+    client = make_client(tmp_path)
+    started = time.perf_counter()
+    body = post_image(client).json
+    elapsed = time.perf_counter() - started
+    assert body["meaning"] == "surat"
+    assert elapsed < 0.75, f"translate + TTS harus paralel (butuh {elapsed:.2f}s)"
+
+
+def test_audio_is_served_with_long_cache_header(tmp_path):
+    (tmp_path / "tts_test.mp3").write_bytes(b"ID3")
+    response = make_client(tmp_path).get("/audio/tts_test.mp3")
+    assert response.status_code == 200
+    assert "max-age=" in response.headers.get("Cache-Control", "")
+
+
+def test_healthz_reports_model_readiness(tmp_path, monkeypatch):
+    monkeypatch.setenv("AKSARA_MOCK", "1")
+    assert make_client(tmp_path).get("/healthz").json["model_ready"] is True

@@ -38,6 +38,8 @@ echo "   selesai: frontend/dist"
 
 echo "== 2/3 jalankan backend + frontend di port $PORT =="
 AKSARA_SERVE_FRONTEND=1 \
+AKSARA_PROXY_HOPS=1 \
+AKSARA_PRELOAD_MODEL=1 \
 AKSARA_CORS_ORIGIN="*" \
 PORT="$PORT" \
   "$PY" -m backend.app >"$DEMO_LOG" 2>&1 &

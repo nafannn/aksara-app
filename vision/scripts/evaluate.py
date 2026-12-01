@@ -15,7 +15,7 @@ import tensorflow as tf
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from aksara import charset  # noqa: E402
-from aksara.model import greedy_decode  # noqa: E402
+from aksara.model import greedy_decode_details  # noqa: E402
 from aksara.preprocess import dataset_line_autocrop_default, preprocess  # noqa: E402
 
 
@@ -65,11 +65,12 @@ else:
             K.append(r.get("kondisi", ""))
     X = np.stack(X)
 
-hyp, conf = [], []
+hyp, conf, min_conf = [], [], []
 for i in range(0, len(X), 128):
-    out = greedy_decode(model((X[i:i + 128].astype(np.float32) / 255.0)[..., None], training=False).numpy())
-    hyp += [t for t, _ in out]
-    conf += [c for _, c in out]
+    out = greedy_decode_details(model((X[i:i + 128].astype(np.float32) / 255.0)[..., None], training=False).numpy())
+    hyp += [d["text"] for d in out]
+    conf += [d["confidence"] for d in out]
+    min_conf += [d["min_char_confidence"] for d in out]
 
 ok = [h == y for h, y in zip(hyp, Y)]
 res = {
@@ -78,8 +79,23 @@ res = {
     "word_acc": round(float(np.mean(ok)), 4),
     "conf_benar": round(float(np.mean([c for c, o in zip(conf, ok) if o])) if any(ok) else 0, 4),
     "conf_salah": round(float(np.mean([c for c, o in zip(conf, ok) if not o])) if not all(ok) else 0, 4),
+    "min_conf_benar": round(float(np.mean([c for c, o in zip(min_conf, ok) if o])) if any(ok) else 0, 4),
+    "min_conf_salah": round(float(np.mean([c for c, o in zip(min_conf, ok) if not o])) if not all(ok) else 0, 4),
 }
 print(json.dumps(res, indent=2))
+
+# Tabel kalibrasi ambang peringatan "kurang yakin" (MIN_CONFIDENCE di frontend):
+# berapa bacaan salah yang tertangkap vs bacaan benar yang ikut ditandai.
+n_bad, n_ok = sum(not o for o in ok), sum(ok)
+if n_bad and n_ok:
+    print("ambang  | confidence (salah tertangkap / benar ditandai) | min_char_confidence")
+    for th in (0.5, 0.6, 0.7, 0.8, 0.9, 0.95):
+        row = []
+        for scores in (conf, min_conf):
+            caught = sum(s < th for s, o in zip(scores, ok) if not o)
+            flagged = sum(s < th for s, o in zip(scores, ok) if o)
+            row.append(f"{caught:4d}/{n_bad} salah, {flagged:4d}/{n_ok} benar")
+        print(f"  {th:.2f}  | {row[0]:>36s} | {row[1]}")
 
 sub = collections.Counter()
 for y, h in zip(Y, hyp):

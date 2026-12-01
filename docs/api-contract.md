@@ -49,6 +49,9 @@ Mengenali satu baris aksara dari gambar, lalu mengembalikan transliterasi, arti,
 | `audio_url` | string atau null | B | Path relatif atau URL http(s) ke audio; `null` jika tidak ada |
 | `character_details` | array | B | Pemecahan per **gugus aksara** (aksara dasar + rarangkén yang menempel), urut kiri ke kanan |
 | `confidence` | number 0–1, *opsional* | **A** | Satu nilai per baris. Dibaca oleh `normalizeResult()` untuk menandai peringatan bacaan kurang yakin bila `< 0,8` (`MIN_CONFIDENCE`) |
+| `min_char_confidence` | number 0–1, *opsional* | **A** | Probabilitas karakter paling ragu. Lebih peka terhadap bacaan salah daripada `confidence` (uji sintetis: ambang 0,7 menangkap ~49% bacaan salah, `confidence < 0,8` hanya ~7%). Belum dipakai frontend; kalibrasi ambang dengan `vision/scripts/evaluate.py --real_csv` |
+| `ocr_aksara` | string | B | Bacaan mentah model sebelum koreksi kamus |
+| `corrected_by_lexicon` | boolean | B | `true` bila `aksara` diganti kandidat beam search yang hampir sama mungkinnya dan cocok persis dengan kamus |
 
 Isi tiap elemen `character_details`: `aksara` (gugus, mis. `ᮓᮥ`), `reading` (cara baca, mis. `du`), `category` (jenis, mis. "Rarangkén panyecek"), `explanation` (penjelasan singkat untuk pembelajar).
 

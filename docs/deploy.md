@@ -58,6 +58,9 @@ Variabel lingkungan:
 | `AKSARA_AUDIO_DIR` | Folder cache audio (default `backend/audio`; isi `/data/aksara-audio` saat memakai volume Docker) |
 | `AKSARA_TTS_TIMEOUT` | Batas tunggu panggilan TTS dalam detik (default 5). Lewat batas → `audio_url: null`, pengenalan tetap berhasil |
 | `AKSARA_SERVE_FRONTEND` | `1` = backend juga menyajikan `frontend/dist` (mode demo satu URL, lihat bagian 4) |
+| `AKSARA_RATE_LIMIT_PER_MINUTE` | Batas `/api/recognize` per IP per menit (default 30; `0` = nonaktif). Lewat batas → HTTP 429 + `Retry-After` |
+| `AKSARA_PROXY_HOPS` | Jumlah reverse proxy di depan backend untuk membaca IP klien dari `X-Forwarded-For` (image Docker: `1`). Tanpa ini semua klien terlihat ber-IP proxy dan berbagi satu kuota |
+| `AKSARA_PRELOAD_MODEL` | `1` = model dimuat di latar belakang saat start (image Docker: `1`). `/healthz` melaporkan `model_ready` |
 | `PORT` | Port (default 8080; beberapa host mengatur sendiri) |
 
 Host wajib menyediakan **HTTPS**: kamera di ponsel memblokir permintaan HTTP campuran.

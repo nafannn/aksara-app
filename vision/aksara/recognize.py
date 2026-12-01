@@ -1,6 +1,7 @@
 """Antarmuka yang dipakai B (backend Flask). Kontrak:
 
-    recognize(image: np.ndarray BGR/gray) -> {"aksara": str, "confidence": float}
+    recognize(image: np.ndarray BGR/gray) -> {"aksara": str, "confidence": float,
+                                              "min_char_confidence": float}
 
 - `image` = crop baris aksara dari user (cropper di UI). Secara default tidak menjalankan
   `select_text_line()` lagi agar tidak terjadi *double cropping*.
@@ -17,11 +18,13 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import threading
 import uuid
 
 import numpy as np
 
 _MODEL = None
+_LOAD_LOCK = threading.Lock()
 MODEL_PATH = os.environ.get(
     "AKSARA_MODEL",
     os.path.join(os.path.dirname(__file__), "..", "models", "aksara_crnn.keras"),
@@ -29,11 +32,27 @@ MODEL_PATH = os.environ.get(
 
 
 def _load():
+    """Muat model sekali. Kunci mencegah beberapa thread Gunicorn memuat model bersamaan."""
     global _MODEL
     if _MODEL is None:
-        import tensorflow as tf
-        _MODEL = tf.keras.models.load_model(MODEL_PATH, compile=False)
+        with _LOAD_LOCK:
+            if _MODEL is None:
+                import tensorflow as tf
+                _MODEL = tf.keras.models.load_model(MODEL_PATH, compile=False)
     return _MODEL
+
+
+def is_ready() -> bool:
+    return _MODEL is not None or os.environ.get("AKSARA_MOCK") == "1"
+
+
+def warmup() -> None:
+    """Muat model dan jalankan satu inferensi kosong agar permintaan pertama tidak lambat."""
+    if os.environ.get("AKSARA_MOCK") == "1":
+        return
+    model = _load()
+    _, mh, mw, _ = model.input_shape
+    model(np.ones((1, int(mh), int(mw), 1), dtype=np.float32), training=False)
 
 
 def _resolve_recognize_autocrop(line_autocrop: bool | None) -> bool | None:
@@ -58,7 +77,13 @@ def recognize(
     line_autocrop: bool | None = None,
     debug: bool = False,
     debug_dir: str | os.PathLike | None = None,
+    candidates: int = 0,
 ) -> dict:
+    """Kenali satu baris aksara.
+
+    ``candidates > 0`` menambahkan ``"candidates": [{"text", "log_prob"}, ...]`` dari CTC
+    beam search (dipakai backend untuk koreksi berbasis kamus).
+    """
     env_debug_dir = os.environ.get("AKSARA_DEBUG_DIR", "").strip()
     target_debug_dir: Path | None = None
     if debug_dir is not None:
@@ -69,7 +94,10 @@ def recognize(
 
     is_mock = os.environ.get("AKSARA_MOCK") == "1"
     if is_mock and not debug and target_debug_dir is None:
-        return {"aksara": "ᮘᮢᮌ", "confidence": 0.99}      # "braga"
+        out = {"aksara": "ᮘᮢᮌ", "confidence": 0.99, "min_char_confidence": 0.99}  # "braga"
+        if candidates > 0:
+            out["candidates"] = []
+        return out
 
     from .preprocess import encode_debug_stages_base64, preprocess
 
@@ -96,14 +124,25 @@ def recognize(
         prepared = preprocess(image, h=int(mh), w=int(mw), line_autocrop=use_autocrop)
         debug_info = None
 
+    alternatives: list[dict] = []
     if is_mock:
-        text, conf = "ᮘᮢᮌ", 0.99
+        text, conf, min_conf = "ᮘᮢᮌ", 0.99, 0.99
     else:
-        from .model import greedy_decode
+        from .model import beam_candidates, greedy_decode_details
         x = prepared.astype(np.float32)[None, ..., None] / 255.0
-        text, conf = greedy_decode(model(x, training=False).numpy())[0]
+        logits = model(x, training=False).numpy()
+        best = greedy_decode_details(logits)[0]
+        text, conf, min_conf = best["text"], best["confidence"], best["min_char_confidence"]
+        if candidates > 0:
+            alternatives = beam_candidates(logits, top_paths=candidates)
 
-    out = {"aksara": text, "confidence": round(float(conf), 4)}
+    out = {
+        "aksara": text,
+        "confidence": round(float(conf), 4),
+        "min_char_confidence": round(float(min_conf), 4),
+    }
+    if candidates > 0:
+        out["candidates"] = alternatives
 
     if target_debug_dir is not None and debug_info is not None:
         meta = {
