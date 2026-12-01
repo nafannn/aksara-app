@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import threading
@@ -51,7 +53,56 @@ def tts_servers() -> list[str]:
     return servers or ["1"]
 
 
+def tts_retry_delay() -> float:
+    """Jeda antar percobaan TTS (env ``AKSARA_TTS_RETRY_DELAY``, default 1 detik).
+
+    Saran APIPedia: gangguan upstream biasanya pulih dalam 1-2 detik, jadi percobaan
+    ulang langsung tanpa jeda cenderung kena gangguan yang sama.
+    """
+    try:
+        return max(float(os.getenv("AKSARA_TTS_RETRY_DELAY", "1")), 0.0)
+    except ValueError:
+        return 1.0
+
+
+_LOGGER = logging.getLogger("aksara.tts")
+_FAILURE_LOG_LOCK = threading.Lock()
+
+
+def _log_failure(server: str, payload: bytes, status: int | None, detail: str, started: float) -> None:
+    """Catat satu request TTS yang gagal (waktu UTC, server, status, isi respons).
+
+    Selalu ke logger ``aksara.tts``; bila env ``AKSARA_TTS_FAILURE_LOG`` berisi path,
+    juga ditambahkan sebagai satu baris JSON ke berkas itu supaya mudah dikirim ke
+    tim teknis APIPedia. API key tidak pernah ikut dicatat.
+    """
+    try:
+        text = json.loads(payload.decode("utf-8")).get("text", "")
+    except (ValueError, AttributeError):
+        text = ""
+    record = {
+        "timestamp_utc": datetime.fromtimestamp(started, tz=timezone.utc).isoformat(timespec="milliseconds"),
+        "endpoint": f"POST {APIPEDIA_TTS_URL}?output=audio&server={server}",
+        "server": server,
+        "text": text,
+        "status": status,
+        "response": detail[:300],
+        "elapsed_s": round(time.time() - started, 2),
+    }
+    line = json.dumps(record, ensure_ascii=False)
+    _LOGGER.warning("APIPedia TTS gagal: %s", line)
+    path = os.getenv("AKSARA_TTS_FAILURE_LOG", "").strip()
+    if not path:
+        return
+    try:
+        with _FAILURE_LOG_LOCK, open(path, "a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+    except OSError:
+        pass
+
+
 def _request_tts(payload: bytes, api_key: str, server: str, timeout: float) -> bytes | None:
+    started = time.time()
     request = Request(
         f"{APIPEDIA_TTS_URL}?output=audio&server={server}",
         data=payload,
@@ -67,9 +118,19 @@ def _request_tts(payload: bytes, api_key: str, server: str, timeout: float) -> b
         with urlopen(request, timeout=timeout) as response:
             content_type = response.headers.get_content_type()
             audio = response.read()
-    except (HTTPError, URLError, TimeoutError, OSError):
+    except HTTPError as error:
+        try:
+            body = error.read().decode("utf-8", errors="replace")
+        except OSError:
+            body = ""
+        _log_failure(server, payload, error.code, body, started)
+        return None
+    except (URLError, TimeoutError, OSError) as error:
+        _log_failure(server, payload, None, f"{type(error).__name__}: {error}", started)
         return None
     if content_type == "application/json" or not audio:
+        detail = audio.decode("utf-8", errors="replace") if audio else "respons kosong"
+        _log_failure(server, payload, 200, detail, started)
         return None
     return audio
 
@@ -106,7 +167,12 @@ def synthesize_audio(
     deadline = time.monotonic() + budget
     servers = tts_servers()
     audio = None
+    delay = tts_retry_delay()
     for attempt in range(MAX_TTS_ATTEMPTS):
+        if attempt and delay:
+            if deadline - time.monotonic() <= delay + 0.5:
+                break
+            time.sleep(delay)
         remaining = deadline - time.monotonic()
         if remaining <= 0.5:
             break

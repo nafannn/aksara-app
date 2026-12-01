@@ -532,6 +532,7 @@ def test_tts_falls_back_to_second_apipedia_server(tmp_path, monkeypatch):
         return None if server == "1" else b"ID3-audio"
 
     monkeypatch.delenv("APIPEDIA_SERVERS", raising=False)
+    monkeypatch.setenv("AKSARA_TTS_RETRY_DELAY", "0")
     monkeypatch.setattr(audio_service, "_request_tts", fake_request)
     filename = audio_service.synthesize_audio("jalan aceh", tmp_path, "key")
     assert calls == ["1", "2"]
@@ -562,6 +563,7 @@ def test_tts_retries_flaky_servers_within_budget(tmp_path, monkeypatch):
         return b"ID3" if len(calls) == 3 else None  # gagal, gagal, lalu berhasil
 
     monkeypatch.delenv("APIPEDIA_SERVERS", raising=False)
+    monkeypatch.setenv("AKSARA_TTS_RETRY_DELAY", "0")
     monkeypatch.delenv("AKSARA_TTS_BUDGET", raising=False)
     monkeypatch.setattr(audio_service, "_request_tts", flaky)
     assert audio_service.synthesize_audio("wangsareja", tmp_path, "key", timeout=5)
@@ -576,3 +578,48 @@ def test_tts_retries_flaky_servers_within_budget(tmp_path, monkeypatch):
     monkeypatch.setenv("AKSARA_TTS_BUDGET", "0")
     assert audio_service.synthesize_audio("nol", tmp_path, "key") is None
     assert calls == [], "anggaran 0 = tidak ada percobaan"
+
+
+def test_tts_waits_between_retries_and_logs_failures(tmp_path, monkeypatch):
+    import io
+    import json
+    from urllib.error import HTTPError
+    import audio_service
+
+    log_path = tmp_path / "tts_failures.jsonl"
+    monkeypatch.setenv("AKSARA_TTS_FAILURE_LOG", str(log_path))
+    monkeypatch.setenv("AKSARA_TTS_RETRY_DELAY", "1.5")
+    monkeypatch.delenv("AKSARA_TTS_BUDGET", raising=False)
+    monkeypatch.delenv("APIPEDIA_SERVERS", raising=False)
+
+    body = b'{"is_success":false,"message":"Server 1: The connection to the TTS service was closed before audio was received."}'
+    attempts = []
+
+    class FakeResponse:
+        headers = type("H", (), {"get_content_type": staticmethod(lambda: "audio/mpeg")})()
+        def __enter__(self): return self
+        def __exit__(self, *exc): return False
+        def read(self): return b"ID3"
+
+    def fake_urlopen(request, timeout):
+        attempts.append(request.full_url)
+        if len(attempts) == 1:
+            raise HTTPError(request.full_url, 503, "Service Unavailable", {}, io.BytesIO(body))
+        return FakeResponse()
+
+    sleeps = []
+    monkeypatch.setattr(audio_service, "urlopen", fake_urlopen)
+    monkeypatch.setattr(audio_service.time, "sleep", sleeps.append)
+
+    assert audio_service.synthesize_audio("jalan wangsareja", tmp_path, "rahasia", timeout=5)
+    assert sleeps == [1.5], "harus ada jeda sebelum percobaan ulang"
+    assert attempts[0].endswith("server=1") and attempts[1].endswith("server=2")
+
+    records = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+    assert len(records) == 1
+    record = records[0]
+    assert record["status"] == 503 and record["server"] == "1"
+    assert record["text"] == "jalan wangsareja"
+    assert "closed before audio was received" in record["response"]
+    assert record["timestamp_utc"].endswith("+00:00")
+    assert "rahasia" not in log_path.read_text(encoding="utf-8"), "API key tidak boleh tercatat"
