@@ -19,7 +19,7 @@ function Icon({ name, ...props }) {
     discover: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.1 15.1 5.4 5.4" /></>,
     learn: <><path d="M12 6C9.5 4.3 6 4 2.5 5v15C6 19 9.5 19.3 12 21c2.5-1.7 6-2 9.5-1V5C18 4 14.5 4.3 12 6Zm0 0v15" /><path d="M6 8.5c1.1-.1 2.2.1 3 .5m-3 3c1.1-.1 2.2.1 3 .5m6-3.5c.8-.4 1.9-.6 3-.5m-3 4c.8-.4 1.9-.6 3-.5" /></>,
     history: <><path d="M3 10a9 9 0 1 1 2.6 8.4M3 4v6h6" /><path d="M12 7v5l3 2" /></>,
-    arrow: <path d="M5 12h14m-6-6 6 6-6 6" />,
+
   }
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>{paths[name]}</svg>
 }
@@ -120,7 +120,7 @@ function App() {
           </div>
           <div className="ornament" aria-hidden="true"><span />✥<span /></div>
           <Button className="home-start" onClick={() => setPage('camera')}>
-            <Icon name="scan" /><span>Mulai Scan</span><Icon name="arrow" />
+            <Icon name="scan" /><span>Mulai Scan</span>
           </Button>
         </div>
       </section>
@@ -138,7 +138,7 @@ function App() {
           </li>)}
         </ol>
       </section>
-      <footer className="home-footer"><span aria-hidden="true">✧</span><p>Satu tulisan, satu langkah mengenal budaya.</p><span aria-hidden="true">✧</span></footer>
+      <footer className="home-footer"><p>Satu tulisan, satu langkah mengenal budaya.</p></footer>
 
 
     </main>
@@ -146,6 +146,7 @@ function App() {
 }
 
 export default App
+
 
 
 

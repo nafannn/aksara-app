@@ -33,10 +33,11 @@ export default function ResultPage({ data, isDemo = false, allowDemoSave = false
     </section>
     {isDemo && allowDemoSave && <div><Button variant="tertiary" onClick={saveDemo}>Simpan Contoh Demo ke Riwayat</Button><p className="history-save-status" role="status">{saveMessage}</p></div>}
     <CharacterLearning characters={result.character_details} />
-    <Button variant="primary" className="result-scan" onClick={onScanAgain}>↻ &nbsp; Scan Ulang</Button>
+    <Button variant="primary" className="result-scan" onClick={onScanAgain}>Scan Ulang <span aria-hidden="true">↻</span></Button>
     <p className="scan-note">Satu tulisan, satu langkah mengenal budaya.</p>
   </main>
 }
+
 
 
 
